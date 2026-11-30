@@ -111,6 +111,10 @@ fn send_maps_scope_flags_onto_the_memorylake_extension() {
         "act-1",
         "--project",
         "proj-rw",
+        "--project",
+        "proj-rw2",
+        "--file-import-project",
+        "proj-a",
         "--read-only-project",
         "proj-a",
         "--read-only-project",
@@ -130,8 +134,9 @@ fn send_maps_scope_flags_onto_the_memorylake_extension() {
         body["metadata"]["memorylake"],
         serde_json::json!({
             "actorId": "act-1",
-            "readWriteProjectId": "proj-rw",
+            "readWriteProjectIds": ["proj-rw", "proj-rw2"],
             "readOnlyProjectIds": ["proj-a", "proj-b"],
+            "fileImportProjectId": "proj-a",
             "skipMemory": true,
             "overrides": {"maxTurns": 2}
         })

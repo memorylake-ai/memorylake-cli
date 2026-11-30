@@ -117,12 +117,17 @@ pub struct MemorylakeExtension {
     /// workspace: production accepts the caller's own actor as is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub actor_id: Option<String>,
-    /// Project the agent may read from and write memories to.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub read_write_project_id: Option<String>,
+    /// Projects the agent may read from and write memories to; the first is
+    /// the primary project (where attached files are imported by default).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub read_write_project_ids: Vec<String>,
     /// Further projects the agent may read but not write.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub read_only_project_ids: Vec<String>,
+    /// Project that attached Library files and inline content are imported
+    /// into. Must be one of this request's read-write or read-only projects.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_import_project_id: Option<String>,
     /// Do not extract memories from this exchange.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skip_memory: Option<bool>,
@@ -135,8 +140,9 @@ impl MemorylakeExtension {
     /// Whether nothing was set, so `metadata` can be left out entirely.
     pub fn is_empty(&self) -> bool {
         self.actor_id.is_none()
-            && self.read_write_project_id.is_none()
+            && self.read_write_project_ids.is_empty()
             && self.read_only_project_ids.is_empty()
+            && self.file_import_project_id.is_none()
             && self.skip_memory.is_none()
             && self.extra.is_empty()
     }
@@ -181,8 +187,9 @@ mod tests {
         request.metadata = Some(SendMetadata {
             memorylake: MemorylakeExtension {
                 actor_id: Some("act-1".into()),
-                read_write_project_id: Some("proj-1".into()),
+                read_write_project_ids: vec!["proj-1".into(), "proj-4".into()],
                 read_only_project_ids: vec!["proj-2".into()],
+                file_import_project_id: Some("proj-4".into()),
                 skip_memory: Some(true),
                 extra: Map::new(),
             },
@@ -197,8 +204,9 @@ mod tests {
                 "configuration": {"returnImmediately": true, "historyLength": 3},
                 "metadata": {"memorylake": {
                     "actorId": "act-1",
-                    "readWriteProjectId": "proj-1",
+                    "readWriteProjectIds": ["proj-1", "proj-4"],
                     "readOnlyProjectIds": ["proj-2"],
+                    "fileImportProjectId": "proj-4",
                     "skipMemory": true
                 }}
             })
