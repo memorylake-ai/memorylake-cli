@@ -59,8 +59,9 @@ pub enum ConversationCommand {
     /// Create a conversation.
     ///
     /// `--project` is the scope the conversation may read context from and
-    /// write to; the caller needs `mem_add` and `doc_add` on it, and the API
-    /// accepts exactly one such project today. It does not decide where the
+    /// write to; the caller needs `mem_add` and `doc_add` on each. Repeat it
+    /// for more than one (up to 5 by default); the first is the primary
+    /// project. It does not decide where the
     /// facts extracted from the conversation end up — the server attributes
     /// each of those to an actor or a project on its own.
     Create {
@@ -73,8 +74,9 @@ pub enum ConversationCommand {
         #[arg(long)]
         custom_id: String,
         /// Project scope this conversation may read from and write to.
-        #[arg(long)]
-        project: String,
+        /// Repeatable; the first is the primary project.
+        #[arg(long, required = true)]
+        project: Vec<String>,
         /// Conversation title.
         #[arg(long)]
         name: Option<String>,
@@ -345,7 +347,7 @@ pub fn run(
             let request = CreateConversationRequest {
                 custom_id,
                 kind: kind.into(),
-                rw_project_ids: vec![project],
+                rw_project_ids: project,
                 name,
                 actor_ids: actors.0,
                 metadata: collect_metadata(metadata),

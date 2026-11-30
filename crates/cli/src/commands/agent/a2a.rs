@@ -63,12 +63,19 @@ pub struct SendArgs {
     /// Actor the message is attributed to (`metadata.memorylake.actorId`).
     #[arg(long, value_name = "ACTOR_ID")]
     pub actor: Option<String>,
-    /// Project the agent reads from and writes memories to.
+    /// Project the agent reads from and writes memories to. Repeatable
+    /// (a conversation holds up to 5); the first is the primary project.
     #[arg(long, value_name = "PROJECT_ID")]
-    pub project: Option<String>,
+    pub project: Vec<String>,
     /// Project the agent may read but not write. Repeatable.
     #[arg(long = "read-only-project", value_name = "PROJECT_ID")]
     pub read_only_projects: Vec<String>,
+    /// Project attached Library files and inline content are imported into.
+    ///
+    /// Defaults to the primary `--project`. Must be one of this message's
+    /// `--project` or `--read-only-project` values.
+    #[arg(long, value_name = "PROJECT_ID")]
+    pub file_import_project: Option<String>,
     /// Do not extract memories from this exchange.
     #[arg(long)]
     pub skip_memory: bool,
@@ -379,8 +386,9 @@ pub fn build_request(args: &SendArgs) -> Result<SendMessageRequest> {
 
     let mut memorylake = MemorylakeExtension {
         actor_id: args.actor.clone(),
-        read_write_project_id: args.project.clone(),
+        read_write_project_ids: args.project.clone(),
         read_only_project_ids: args.read_only_projects.clone(),
+        file_import_project_id: args.file_import_project.clone(),
         skip_memory: args.skip_memory.then_some(true),
         extra: Map::new(),
     };
@@ -494,14 +502,24 @@ fn parse_extra_metadata(json: &str, flags: &MemorylakeExtension) -> Result<Map<S
     let owned = [
         ("actorId", flags.actor_id.is_some(), "--actor"),
         (
+            "readWriteProjectIds",
+            !flags.read_write_project_ids.is_empty(),
+            "--project",
+        ),
+        (
             "readWriteProjectId",
-            flags.read_write_project_id.is_some(),
+            !flags.read_write_project_ids.is_empty(),
             "--project",
         ),
         (
             "readOnlyProjectIds",
             !flags.read_only_project_ids.is_empty(),
             "--read-only-project",
+        ),
+        (
+            "fileImportProjectId",
+            flags.file_import_project_id.is_some(),
+            "--file-import-project",
         ),
         ("skipMemory", flags.skip_memory.is_some(), "--skip-memory"),
     ];
@@ -741,8 +759,9 @@ mod tests {
             no_wait: false,
             raw: false,
             actor: None,
-            project: None,
+            project: vec![],
             read_only_projects: vec![],
+            file_import_project: None,
             skip_memory: false,
             metadata_json: None,
             workspace: None,
@@ -795,8 +814,9 @@ mod tests {
         let mut a = args("agt-1");
         a.text = vec!["hi".into()];
         a.actor = Some("act-1".into());
-        a.project = Some("proj-1".into());
+        a.project = vec!["proj-1".into(), "proj-4".into()];
         a.read_only_projects = vec!["proj-2".into(), "proj-3".into()];
+        a.file_import_project = Some("proj-4".into());
         a.skip_memory = true;
         a.context = Some("ctx".into());
         a.task = Some("run-1".into());
@@ -806,8 +826,9 @@ mod tests {
             body["metadata"]["memorylake"],
             json!({
                 "actorId": "act-1",
-                "readWriteProjectId": "proj-1",
+                "readWriteProjectIds": ["proj-1", "proj-4"],
                 "readOnlyProjectIds": ["proj-2", "proj-3"],
+                "fileImportProjectId": "proj-4",
                 "skipMemory": true
             })
         );
