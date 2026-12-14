@@ -208,6 +208,13 @@ pub enum Error {
         action: &'static str,
     },
 
+    /// A Library access request the server would reject, caught locally.
+    #[error("invalid access request: {reason}")]
+    InvalidAccessSubject {
+        /// What is wrong.
+        reason: String,
+    },
+
     /// An extended-attribute key that the comma-separated `key` parameter of
     /// a delete cannot express.
     #[error(

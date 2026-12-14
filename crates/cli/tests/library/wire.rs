@@ -119,3 +119,83 @@ fn delete_with_several_ids_posts_one_batch() {
     );
     assert!(stdout.contains("Deleted 2 items"), "{stdout}");
 }
+
+const ACCESS: &str = r#"{"success":true,"data":{"item_id":"sc-a:inode-b","entries":[],"capabilities":{"can_grant":true},"no_inherit":false}}"#;
+
+#[test]
+fn access_get_reads_the_access_list() {
+    let args = ["library", "access", "get", ITEM];
+    let (request, output) = exchange(ACCESS, &args);
+    let stdout = assert_success(&output, &args);
+
+    assert_eq!(
+        request_line(&request),
+        "GET /api/v1/drives/items/sc-a:inode-b/access HTTP/1.1"
+    );
+    assert!(stdout.contains("can_grant"), "{stdout}");
+}
+
+#[test]
+fn access_grant_puts_subject_and_permissions() {
+    let args = [
+        "library",
+        "access",
+        "grant",
+        ITEM,
+        "--subject-type",
+        "role",
+        "--subject-id",
+        "tenant_member",
+        "--granted",
+        "pkg:memorylake:drive_item_read, memorylake:drive_item:add",
+    ];
+    let (request, output) = exchange(ACCESS, &args);
+    assert_success(&output, &args);
+
+    assert_eq!(
+        request_line(&request),
+        "PUT /api/v1/drives/items/sc-a:inode-b/access HTTP/1.1"
+    );
+    assert_eq!(
+        body_of(&request),
+        json!({"subject": {"type": "role", "id": "tenant_member"},
+               "granted": ["pkg:memorylake:drive_item_read", "memorylake:drive_item:add"]})
+    );
+}
+
+#[test]
+fn access_revoke_sends_the_subject_in_the_query() {
+    let args = ["library", "access", "revoke", ITEM, "--subject-type", "all"];
+    let (request, output) = exchange(ACCESS, &args);
+    assert_success(&output, &args);
+
+    assert_eq!(
+        request_line(&request),
+        "DELETE /api/v1/drives/items/sc-a:inode-b/access?subject_type=all HTTP/1.1"
+    );
+}
+
+#[test]
+fn access_inherit_puts_the_flag() {
+    let args = ["library", "access", "inherit", ITEM, "--inherit", "false"];
+    let (request, output) = exchange(ACCESS, &args);
+    assert_success(&output, &args);
+
+    assert_eq!(
+        request_line(&request),
+        "PUT /api/v1/drives/items/sc-a:inode-b/inherit HTTP/1.1"
+    );
+    assert_eq!(body_of(&request), json!({"inherit": false}));
+}
+
+#[test]
+fn delete_allow_missing_goes_in_the_query() {
+    let args = ["library", "delete", ITEM, "--allow-missing"];
+    let (request, output) = exchange(VOID, &args);
+    assert_success(&output, &args);
+
+    assert_eq!(
+        request_line(&request),
+        "DELETE /api/v1/drives/items/sc-a:inode-b?allow_missing=true HTTP/1.1"
+    );
+}
