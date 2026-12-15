@@ -52,6 +52,15 @@ pub struct Item {
     /// Server- and caller-defined extended attributes.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub x_attrs: BTreeMap<String, String>,
+    /// The caller's permissions on this item (`memorylake:drive_item:read`,
+    /// `…:modify`, `…:add`, `…:delete`, `…:assign`, `…:inherit`, …). Present
+    /// only when item permissions are on for the deployment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub perms: Option<Vec<String>>,
+    /// `true` when the item stops inheriting permissions from its parent
+    /// folder. Absent means `false`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_inherit: Option<bool>,
 }
 
 impl Item {
@@ -102,6 +111,20 @@ pub struct CreatedItem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn item_permissions_deserialize_when_present() {
+        let item: Item = serde_json::from_str(
+            r#"{"uri":"drive://d/sc-a:i","item_id":"sc-a:i","name":"x","type":"file",
+                "perms":["memorylake:drive_item:read"],"no_inherit":true}"#,
+        )
+        .expect("item with perms");
+        assert_eq!(
+            item.perms.as_deref(),
+            Some(&["memorylake:drive_item:read".to_string()][..])
+        );
+        assert_eq!(item.no_inherit, Some(true));
+    }
 
     #[test]
     fn conflict_strategy_serializes_to_wire_values() {

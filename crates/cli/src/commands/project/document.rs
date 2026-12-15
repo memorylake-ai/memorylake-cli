@@ -1287,6 +1287,8 @@ mod tests {
             created_at: None,
             updated_at: None,
             x_attrs: BTreeMap::new(),
+            perms: None,
+            no_inherit: None,
         }
     }
 

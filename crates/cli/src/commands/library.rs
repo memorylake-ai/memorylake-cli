@@ -6,9 +6,11 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use clap::{Subcommand, ValueEnum};
 use memorylake_core::api::library::{
-    CreateFolderRequest, ListChildrenParams, MAX_BATCH_DELETE_ITEMS, NameConflictStrategy,
-    ROOT_ALIAS, UploadFileRequest, create_folder, delete_item, delete_items, delete_xattrs,
-    get_item, list_children, set_xattrs, upload_file,
+    AccessSubject, CreateFolderRequest, ListChildrenParams, MAX_BATCH_DELETE_ITEMS,
+    NameConflictStrategy, ROOT_ALIAS, SubjectType, UploadFileRequest, create_folder,
+    delete_item_with, delete_items_with, delete_xattrs, get_item, get_item_access,
+    grant_item_access, list_children, revoke_item_access, set_item_inherit, set_xattrs,
+    upload_file,
 };
 use memorylake_core::{Client, Paths, ResolveOverrides, resolve};
 
@@ -89,6 +91,118 @@ pub enum LibraryCommand {
         /// Item id(s) to delete.
         #[arg(required = true, value_name = "ITEM_ID")]
         item_ids: Vec<String>,
+        /// Treat an item that is not there (already deleted, never existed)
+        /// as success, so a delete whose answer was lost can be retried.
+        #[arg(long)]
+        allow_missing: bool,
+    },
+    /// Manage who can access a file or folder.
+    ///
+    /// Needs item permissions to be on for the workspace's deployment.
+    /// Item aliases such as `MY_SPACE` are not accepted.
+    Access {
+        #[command(subcommand)]
+        command: AccessCommand,
+    },
+}
+
+/// Who an access change applies to.
+#[derive(Debug, clap::Args)]
+pub struct SubjectArgs {
+    /// Kind of grantee.
+    #[arg(long = "subject-type", value_enum)]
+    subject_type: SubjectTypeArg,
+    /// Member `principal_id`, role key (`tenant_member`, …) or access group
+    /// id. Omit for `all`.
+    #[arg(long = "subject-id")]
+    subject_id: Option<String>,
+}
+
+impl SubjectArgs {
+    fn into_subject(self) -> Result<AccessSubject> {
+        Ok(AccessSubject::new(
+            self.subject_type.into(),
+            self.subject_id,
+        )?)
+    }
+}
+
+/// CLI spelling of the grantee kinds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum SubjectTypeArg {
+    /// One member.
+    Member,
+    /// Everyone holding a role.
+    Role,
+    /// Everyone in an access group.
+    AccessGroup,
+    /// Everyone on the team (the whole team; `role tenant_member` leaves out
+    /// owners, administrators and custom roles).
+    All,
+}
+
+impl From<SubjectTypeArg> for SubjectType {
+    fn from(value: SubjectTypeArg) -> Self {
+        match value {
+            SubjectTypeArg::Member => Self::Member,
+            SubjectTypeArg::Role => Self::Role,
+            SubjectTypeArg::AccessGroup => Self::AccessGroup,
+            SubjectTypeArg::All => Self::All,
+        }
+    }
+}
+
+/// `library access` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum AccessCommand {
+    /// Show who has access to an item, and what you can change.
+    Get {
+        /// Item id.
+        item_id: String,
+    },
+    /// Grant a subject permissions on an item.
+    ///
+    /// REPLACES everything granted to that subject directly on the item;
+    /// other subjects and inherited access are untouched. Permission ids:
+    /// `pkg:memorylake:drive_item_read|write|manage`, or single actions
+    /// `memorylake:drive_item:read|modify|add|delete|assign`.
+    Grant {
+        /// Item id.
+        item_id: String,
+        #[command(flatten)]
+        subject: SubjectArgs,
+        /// Permission ids to grant (comma-separated).
+        #[arg(long, value_name = "IDS", value_parser = parse_id_list)]
+        granted: IdList,
+        /// Why, for the record (at most 255 characters).
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Remove the access set directly on an item for a subject.
+    ///
+    /// Inherited access stays. The reason is sent in the URL: put nothing
+    /// sensitive in it.
+    Revoke {
+        /// Item id.
+        item_id: String,
+        #[command(flatten)]
+        subject: SubjectArgs,
+        /// Why, for the operation log (at most 255 characters).
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Stop or resume an item inheriting access from its parent folder.
+    ///
+    /// Only callers with the drive management permission can do this.
+    Inherit {
+        /// Item id.
+        item_id: String,
+        /// `false` stops inheriting, `true` resumes.
+        #[arg(long, action = clap::ArgAction::Set, value_name = "BOOL")]
+        inherit: bool,
+        /// Why, for the record (at most 255 characters).
+        #[arg(long)]
+        reason: Option<String>,
     },
 }
 
@@ -257,9 +371,50 @@ pub fn run(
                 keys.0.join(", ")
             );
         }
-        LibraryCommand::Delete { item_ids } => match item_ids.as_slice() {
+        LibraryCommand::Access { command } => {
+            let data = match command {
+                AccessCommand::Get { item_id } => {
+                    get_item_access(&client, &item_id).context("get library item access")?
+                }
+                AccessCommand::Grant {
+                    item_id,
+                    subject,
+                    granted,
+                    reason,
+                } => grant_item_access(
+                    &client,
+                    &item_id,
+                    &subject.into_subject()?,
+                    &granted.0,
+                    reason.as_deref(),
+                )
+                .context("grant library item access")?,
+                AccessCommand::Revoke {
+                    item_id,
+                    subject,
+                    reason,
+                } => revoke_item_access(
+                    &client,
+                    &item_id,
+                    &subject.into_subject()?,
+                    reason.as_deref(),
+                )
+                .context("revoke library item access")?,
+                AccessCommand::Inherit {
+                    item_id,
+                    inherit,
+                    reason,
+                } => set_item_inherit(&client, &item_id, inherit, reason.as_deref())
+                    .context("set library item inheritance")?,
+            };
+            println!("{}", serde_json::to_string_pretty(&data)?);
+        }
+        LibraryCommand::Delete {
+            item_ids,
+            allow_missing,
+        } => match item_ids.as_slice() {
             [item_id] => {
-                delete_item(&client, item_id).context("delete library item")?;
+                delete_item_with(&client, item_id, allow_missing).context("delete library item")?;
                 println!("Deleted item `{item_id}`");
             }
             ids => {
@@ -269,7 +424,7 @@ pub fn run(
                         ids.len()
                     );
                 }
-                delete_items(&client, ids).context("delete library items")?;
+                delete_items_with(&client, ids, allow_missing).context("delete library items")?;
                 println!("Deleted {} items: {}", ids.len(), ids.join(", "));
             }
         },

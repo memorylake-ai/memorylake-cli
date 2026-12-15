@@ -24,6 +24,16 @@ pub(super) fn xattrs_path(item_id: &str) -> String {
     format!("{}/xattrs", item_path(item_id))
 }
 
+/// Path to an item's access list.
+pub(super) fn access_path(item_id: &str) -> String {
+    format!("{}/access", item_path(item_id))
+}
+
+/// Path to an item's inheritance switch.
+pub(super) fn inherit_path(item_id: &str) -> String {
+    format!("{}/inherit", item_path(item_id))
+}
+
 /// Path for starting a chunked upload session.
 pub(super) fn upload_path() -> String {
     format!("{ITEMS_PATH}/upload")
