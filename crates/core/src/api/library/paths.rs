@@ -19,6 +19,16 @@ pub(super) fn children_path(item_id: &str) -> String {
     format!("{}/children", item_path(item_id))
 }
 
+/// Path to a file's content, which can be overwritten.
+pub(super) fn content_path(item_id: &str) -> String {
+    format!("{}/content", item_path(item_id))
+}
+
+/// Path to a file's version list.
+pub(super) fn versions_path(item_id: &str) -> String {
+    format!("{}/versions", item_path(item_id))
+}
+
 /// Path to an item's extended attributes.
 pub(super) fn xattrs_path(item_id: &str) -> String {
     format!("{}/xattrs", item_path(item_id))

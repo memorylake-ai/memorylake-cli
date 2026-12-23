@@ -55,9 +55,14 @@ pub enum BoundaryCommand {
         /// Caller-defined id, unique within the workspace.
         #[arg(long, value_parser = parse_non_blank)]
         custom_id: Option<String>,
-        /// Projects in scope (comma-separated ids).
+        /// Read-write projects (comma-separated ids): memories are searched in
+        /// these and written to them.
         #[arg(long, value_name = "IDS", value_parser = parse_id_list)]
         projects: Option<IdList>,
+        /// Read-only projects (comma-separated ids): memories are searched in
+        /// these but never written to them. A project cannot be in both lists.
+        #[arg(long, value_name = "IDS", value_parser = parse_id_list)]
+        read_only_projects: Option<IdList>,
         /// Human actor in scope.
         #[arg(long, value_name = "ID", value_parser = parse_id)]
         human_actor: Option<String>,
@@ -86,9 +91,16 @@ pub enum BoundaryCommand {
         /// list — name every project you want to keep.
         #[arg(long, value_name = "IDS", value_parser = parse_id_list, conflicts_with = "clear_projects")]
         projects: Option<IdList>,
-        /// Remove project scoping.
+        /// Remove the read-write projects.
         #[arg(long)]
         clear_projects: bool,
+        /// New read-only projects (comma-separated ids). REPLACES the current
+        /// list. A project cannot also be a read-write project.
+        #[arg(long, value_name = "IDS", value_parser = parse_id_list, conflicts_with = "clear_read_only_projects")]
+        read_only_projects: Option<IdList>,
+        /// Remove the read-only projects.
+        #[arg(long)]
+        clear_read_only_projects: bool,
         /// New human actor in scope.
         #[arg(long, value_name = "ID", value_parser = parse_id, conflicts_with = "clear_human_actor")]
         human_actor: Option<String>,
@@ -123,6 +135,8 @@ pub fn run(
             name,
             projects,
             clear_projects,
+            read_only_projects,
+            clear_read_only_projects,
             human_actor,
             clear_human_actor,
             agent,
@@ -132,13 +146,14 @@ pub fn run(
             let request = UpdateBoundaryRequest {
                 name: name.clone(),
                 project_ids: cleared_list(projects, *clear_projects),
+                read_only_project_ids: cleared_list(read_only_projects, *clear_read_only_projects),
                 human_actor_id: cleared_id(human_actor, *clear_human_actor),
                 agent_id: cleared_id(agent, *clear_agent),
             };
             if request.is_empty() {
                 bail!(
                     "nothing to update; pass --name, --projects/--clear-projects, \
-                     --human-actor/--clear-human-actor, or --agent/--clear-agent"
+                     --read-only-projects/--clear-read-only-projects, --human-actor/--clear-human-actor, or --agent/--clear-agent"
                 );
             }
             Some(request)
@@ -178,6 +193,7 @@ pub fn run(
             name,
             custom_id,
             projects,
+            read_only_projects,
             human_actor,
             agent,
         } => {
@@ -189,6 +205,7 @@ pub fn run(
                     workspace_id: workspace.clone(),
                     custom_id,
                     project_ids: projects.map(|list| list.0),
+                    read_only_project_ids: read_only_projects.map(|list| list.0),
                     human_actor_id: human_actor,
                     agent_id: agent,
                 },

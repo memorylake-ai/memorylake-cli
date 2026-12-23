@@ -1115,3 +1115,60 @@ fn list_with_project_adds_the_project_id_to_each_item() {
     assert_eq!(printed["items"][0]["project_id"], "proj-1");
     assert_eq!(printed["items"][0]["usage"]["files_process_tokens"], 1);
 }
+
+#[test]
+fn import_at_sends_versioned_files_in_drive_items_without_looking_them_up() {
+    let (requests, output) = exchange(
+        &[IMPORT_ALL_OK],
+        &[
+            "project",
+            "document",
+            "import",
+            "--workspace",
+            "ws-1",
+            "--project",
+            "proj-1",
+            "--at",
+            "sc-a:inode-1=2",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr_of(&output));
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert!(
+        request_line(&requests[0]).starts_with(&format!("POST {DOCUMENTS_PATH} ")),
+        "{}",
+        request_line(&requests[0])
+    );
+    assert!(
+        requests[0].contains(r#"{"drive_items":[{"id":"sc-a:inode-1","version":"2"}]}"#),
+        "{}",
+        requests[0]
+    );
+}
+
+#[test]
+fn import_refuses_one_file_in_two_states_before_any_request() {
+    let (requests, output) = exchange(
+        &[IMPORT_ALL_OK],
+        &[
+            "project",
+            "document",
+            "import",
+            "--workspace",
+            "ws-1",
+            "--project",
+            "proj-1",
+            "--at",
+            "sc-a:inode-1=2",
+            "--at",
+            "sc-a:inode-1=3",
+        ],
+    );
+    assert!(!output.status.success());
+    assert!(requests.is_empty(), "{requests:?}");
+    assert!(
+        stderr_of(&output).contains("more than once"),
+        "{}",
+        stderr_of(&output)
+    );
+}

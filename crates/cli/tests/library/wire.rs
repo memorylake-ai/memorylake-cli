@@ -199,3 +199,38 @@ fn delete_allow_missing_goes_in_the_query() {
         "DELETE /api/v1/drives/items/sc-a:inode-b?allow_missing=true HTTP/1.1"
     );
 }
+
+#[test]
+fn versions_lists_newest_first_with_paging_in_the_query() {
+    let args = [
+        "library",
+        "versions",
+        ITEM,
+        "--page-size",
+        "2",
+        "--continuation-token",
+        "tok",
+    ];
+    let (request, output) = exchange(
+        r#"{"success":true,"data":{"items":[{"version":3,"size":10,"name":"a.pdf"},{"version":"rev-2","name":null}],"continuation_token":"next"}}"#,
+        &args,
+    );
+    let stdout = assert_success(&output, &args);
+    assert_eq!(
+        request_line(&request),
+        "GET /api/v1/drives/items/sc-a:inode-b/versions?page_size=2&continuation_token=tok HTTP/1.1"
+    );
+    let printed: Value = serde_json::from_str(&stdout).expect("stdout JSON");
+    assert_eq!(printed["items"][0]["version"], "3");
+    assert_eq!(printed["items"][1]["version"], "rev-2");
+    assert_eq!(printed["continuation_token"], "next");
+}
+
+#[test]
+fn overwrite_refuses_a_blank_name_before_any_request() {
+    let home = crate::common::temp_home();
+    let args = ["library", "overwrite", ITEM, "x.bin", "--name", " "];
+    let err = crate::common::assert_failure(&crate::common::run(&home, &args), &args);
+    assert!(err.contains("--name"), "{err}");
+    let _ = std::fs::remove_dir_all(&home);
+}

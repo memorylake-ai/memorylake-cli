@@ -20,9 +20,14 @@ pub struct Boundary {
     /// Caller-defined id, unique within the workspace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_id: Option<String>,
-    /// Projects in scope; absent means no project scoping.
+    /// Read-write projects: memories are searched in these and written to
+    /// them. Absent when there are none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_ids: Option<Vec<String>>,
+    /// Read-only projects: memories are searched in these but never written
+    /// to them. Absent when there are none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_only_project_ids: Option<Vec<String>>,
     /// Human actor in scope.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub human_actor_id: Option<String>,
@@ -77,6 +82,7 @@ mod tests {
         let boundary: Boundary =
             serde_json::from_value(serde_json::json!({"id": "bnd-1"})).unwrap();
         assert!(boundary.project_ids.is_none());
+        assert!(boundary.read_only_project_ids.is_none());
         assert!(boundary.agent_id.is_none());
     }
 }

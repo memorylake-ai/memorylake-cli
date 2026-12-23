@@ -29,7 +29,7 @@ pub use graph::{
     ListGraphChildrenParams, get_document_graph, get_graph_node, get_graph_schema,
     list_graph_children,
 };
-pub use import::{ImportDocumentsRequest, import_documents};
+pub use import::{DriveItemSelection, ImportDocumentsRequest, import_documents};
 pub use inspect::{
     DocumentInspection, INSPECT_MAX_DOCUMENTS, InspectDocumentsRequest, InspectedDocument,
     inspect_documents,

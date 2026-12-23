@@ -12,9 +12,11 @@ mod create;
 mod delete;
 mod get;
 mod list;
+mod overwrite;
 mod paths;
 mod types;
 mod upload;
+mod versions;
 mod xattrs;
 
 pub use access::{
@@ -27,9 +29,13 @@ pub use delete::{
 };
 pub use get::get_item;
 pub use list::{ItemList, ListChildrenParams, list_children};
+pub use overwrite::{OverwrittenItem, overwrite_item_content};
 pub use types::{
     CreatedItem, ITEM_TYPE_DIRECTORY, ITEM_TYPE_FILE, ITEM_TYPE_FOLDER, Item, NameConflictStrategy,
     ROOT_ALIAS,
 };
-pub use upload::{PartItem, UploadFileRequest, UploadSession, create_upload_session, upload_file};
+pub use upload::{
+    PartItem, UploadFileRequest, UploadSession, create_upload_session, overwrite_file, upload_file,
+};
+pub use versions::{ItemVersion, ItemVersionList, ListVersionsParams, list_item_versions};
 pub use xattrs::{delete_xattrs, set_xattrs};

@@ -113,6 +113,23 @@ pub struct ImportDetail {
     /// also carry the id of the document the earlier import produced.
     #[serde(default)]
     pub document_id: Option<String>,
+    /// Name of the file or folder, without its path. For a file imported at a
+    /// version, the name that version was written under when it is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Why the item failed; present only when `result` is `failed`, for
+    /// example `NOT_FOUND` or `DOCUMENT_VERSION_CONFLICT`. Unknown codes may
+    /// appear and mean an internal error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    /// The version the item was asked for at. Absent when it was asked for
+    /// without one, and for files found inside a requested folder.
+    #[serde(
+        default,
+        deserialize_with = "crate::api::lenient::version",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub version: Option<String>,
 }
 
 /// Summary the import endpoint returns.

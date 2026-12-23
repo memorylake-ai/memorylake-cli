@@ -293,6 +293,8 @@ memorylake lib get <item-id>
 memorylake lib mkdir "Reports" [--parent <item-id>] [--on-conflict rename|deny] [--xattrs JSON]
 memorylake lib upload ./report.pdf [--parent <item-id>] [--name NAME] \
   [--on-conflict rename|deny|overwrite|replace] [--xattrs JSON]
+memorylake lib versions <item-id> [--page-size N] [--continuation-token TOKEN]
+memorylake lib overwrite <item-id> ./new-report.pdf [--name NAME]
 memorylake lib delete <item-id>
 
 memorylake lib xattr set    <item-id> --attrs '{"team":"core"}'
@@ -727,11 +729,12 @@ MemoryLake, for MemoryLake agents to use.
 ```bash
 memorylake boundary list [--workspace <id>] [--name FUZZY] [--page-size N] [--continuation-token T]
 memorylake boundary create --name NAME [--workspace <id>] [--custom-id ID] \
-  [--projects ID,ID] [--human-actor ID] [--agent ID]
+  [--projects ID,ID] [--read-only-projects ID,ID] [--human-actor ID] [--agent ID]
 memorylake boundary get <id> [--by-custom-id]
 memorylake boundary update <id> [--name NAME] \
-  [--projects ID,ID | --clear-projects] [--human-actor ID | --clear-human-actor] \
-  [--agent ID | --clear-agent]
+  [--projects ID,ID | --clear-projects] \
+  [--read-only-projects ID,ID | --clear-read-only-projects] \
+  [--human-actor ID | --clear-human-actor] [--agent ID | --clear-agent]
 memorylake boundary delete <id>
 ```
 
