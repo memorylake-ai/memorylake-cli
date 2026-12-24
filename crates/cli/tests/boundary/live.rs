@@ -7,11 +7,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::common::{
-    assert_failure, assert_success, live_base_url, login_args, require_api_key, run, temp_home,
-    unique_name,
+    assert_failure, assert_success, live_base_url, login_args, require_api_key, run,
+    scratch_workspace, temp_home, unique_name,
 };
 
 fn login_default(home: &Path, api_key: &str) {
@@ -171,5 +171,140 @@ fn a_project_outside_the_workspace_is_refused() {
     let err = assert_failure(&output, &args);
     assert!(err.contains("INVALID_ARGUMENT"), "{err}");
 
+    let _ = fs::remove_dir_all(&home);
+}
+
+/// Deletes the project when the test ends, including on an assertion panic.
+struct ProjectCleanup<'a> {
+    home: &'a Path,
+    workspace: &'a str,
+    id: String,
+}
+
+impl<'a> ProjectCleanup<'a> {
+    fn create(home: &'a Path, workspace: &'a str) -> Self {
+        let name = unique_name("bnd-proj");
+        let args = [
+            "project",
+            "create",
+            "--workspace",
+            workspace,
+            "--name",
+            name.as_str(),
+            "--custom-id",
+            name.as_str(),
+        ];
+        let created = parse_json(&assert_success(&run(home, &args), &args), "project create");
+        Self {
+            home,
+            workspace,
+            id: created["id"].as_str().expect("project id").to_string(),
+        }
+    }
+}
+
+impl Drop for ProjectCleanup<'_> {
+    fn drop(&mut self) {
+        let args = [
+            "project",
+            "delete",
+            "--workspace",
+            self.workspace,
+            self.id.as_str(),
+        ];
+        let output = run(self.home, &args);
+        if !output.status.success() {
+            eprintln!(
+                "cleanup: `memorylake {}` failed:\n{}",
+                args.join(" "),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+}
+
+#[test]
+fn read_only_projects_are_stored_replaced_and_cleared() {
+    let api_key = require_api_key();
+    let home = temp_home();
+    login_default(&home, &api_key);
+    let workspace = scratch_workspace(&home);
+    let first = ProjectCleanup::create(&home, &workspace);
+    let second = ProjectCleanup::create(&home, &workspace);
+
+    let name = unique_name("bnd-ro");
+    let args = [
+        "boundary",
+        "create",
+        "--workspace",
+        workspace.as_str(),
+        "--name",
+        name.as_str(),
+        "--projects",
+        first.id.as_str(),
+        "--read-only-projects",
+        second.id.as_str(),
+    ];
+    let created = parse_json(&assert_success(&run(&home, &args), &args), "create");
+    let id = created["id"]
+        .as_str()
+        .expect("create returns an id")
+        .to_string();
+    // Declared after the projects, so it is deleted before them.
+    let boundary = BoundaryCleanup {
+        home: home.clone(),
+        id: id.clone(),
+    };
+
+    // Read back rather than trusting the write's own response: a server that
+    // does not know the field accepts the request and drops the list.
+    let stored = || {
+        let args = ["boundary", "get", id.as_str()];
+        let boundary = parse_json(&assert_success(&run(&home, &args), &args), "get");
+        (
+            boundary["project_ids"].clone(),
+            boundary["read_only_project_ids"].clone(),
+        )
+    };
+    assert_eq!(stored(), (json!([first.id]), json!([second.id])));
+
+    // A project cannot be in both lists, and a refused update changes nothing.
+    let args = [
+        "boundary",
+        "update",
+        id.as_str(),
+        "--read-only-projects",
+        first.id.as_str(),
+    ];
+    let err = assert_failure(&run(&home, &args), &args);
+    assert!(err.contains("INVALID_ARGUMENT"), "{err}");
+    assert_eq!(stored(), (json!([first.id]), json!([second.id])));
+
+    // Both lists are replaced together, so the projects can trade places.
+    let args = [
+        "boundary",
+        "update",
+        id.as_str(),
+        "--projects",
+        second.id.as_str(),
+        "--read-only-projects",
+        first.id.as_str(),
+    ];
+    assert_success(&run(&home, &args), &args);
+    assert_eq!(stored(), (json!([second.id]), json!([first.id])));
+
+    // Clearing one list leaves the other; an empty list is absent.
+    let args = [
+        "boundary",
+        "update",
+        id.as_str(),
+        "--clear-read-only-projects",
+    ];
+    assert_success(&run(&home, &args), &args);
+    assert_eq!(stored(), (json!([second.id]), Value::Null));
+
+    drop(boundary);
+    drop(second);
+    drop(first);
     let _ = fs::remove_dir_all(&home);
 }

@@ -676,3 +676,121 @@ fn inspect_and_reload_tell_healthy_and_failed_documents_apart() {
     drop(project_cleanup);
     let _ = fs::remove_dir_all(&home);
 }
+
+/// A document imported `--at` an older version holds that version's bytes, and
+/// the project then refuses to hold the same file in another state.
+#[test]
+fn import_at_a_version_keeps_the_document_at_it() {
+    let api_key = require_api_key();
+    let home = temp_home();
+    login(&home, &api_key);
+    let workspace = crate::common::scratch_workspace(&home);
+    let ws = workspace.as_str();
+
+    let project = create_project(&home, ws, "versioned");
+    let project_cleanup = DeleteOnDrop {
+        home: &home,
+        args: ["project", "delete", "--workspace", ws, project.as_str()]
+            .map(str::to_string)
+            .to_vec(),
+    };
+    let folder = make_scratch_folder(&home, "cli-docs-versioned");
+    let folder_cleanup = DeleteOnDrop {
+        home: &home,
+        args: vec!["library".into(), "delete".into(), folder.clone()],
+    };
+
+    let (dir, path) = scratch_text_file("cli-docs-versioned");
+    let source = path.to_str().expect("utf-8 scratch path");
+    let old_bytes = fs::read(&path).expect("read the first content");
+    let args = [
+        "library",
+        "upload",
+        source,
+        "--parent",
+        folder.as_str(),
+        "--name",
+        "versioned.txt",
+    ];
+    let file = field(&json(&assert_success(&run(&home, &args), &args)), "item_id").to_string();
+    let args = ["library", "versions", file.as_str()];
+    let versions = json(&assert_success(&run(&home, &args), &args));
+    let old_version = field(&versions["items"][0], "version").to_string();
+
+    fs::write(&path, "Content that replaced the first one.\n").expect("rewrite scratch file");
+    let args = ["library", "overwrite", file.as_str(), source];
+    let overwritten = json(&assert_success(&run(&home, &args), &args));
+    assert_ne!(field(&overwritten, "version"), old_version);
+
+    let at = format!("{file}={old_version}");
+    let import_at = [
+        "project",
+        "document",
+        "import",
+        "--workspace",
+        ws,
+        "--project",
+        project.as_str(),
+        "--at",
+        at.as_str(),
+        "--wait",
+        "--timeout",
+        WAIT_TIMEOUT_SECS,
+    ];
+    let outcome = json(&assert_success(&run(&home, &import_at), &import_at));
+    assert_eq!(outcome["success_count"].as_u64(), Some(1), "{outcome}");
+    let detail = &outcome["details"][0];
+    assert_eq!(field(detail, "drive_item_id"), file);
+    assert_eq!(field(detail, "version"), old_version);
+    let document = field(detail, "document_id").to_string();
+
+    // The bytes are what tells a kept version from one the server ignored:
+    // the file itself holds the newer content by now.
+    let destination = home.join("downloaded.txt");
+    let args = [
+        "project",
+        "document",
+        "download",
+        "--workspace",
+        ws,
+        "--project",
+        project.as_str(),
+        document.as_str(),
+        "--output",
+        destination.to_str().expect("utf-8 destination"),
+    ];
+    assert_success(&run(&home, &args), &args);
+    assert_eq!(
+        fs::read(&destination).expect("the downloaded file exists"),
+        old_bytes,
+        "the document holds the version it was imported at"
+    );
+
+    // The same state again is a duplicate, which exits zero.
+    let repeat = json(&assert_success(&run(&home, &import_at), &import_at));
+    assert_eq!(repeat["duplicate_count"].as_u64(), Some(1), "{repeat}");
+
+    // Following the file is another state, so it fails and names the document
+    // that is in the way.
+    let args = [
+        "project",
+        "document",
+        "import",
+        "--workspace",
+        ws,
+        "--project",
+        project.as_str(),
+        file.as_str(),
+    ];
+    let output = run(&home, &args);
+    assert_failure(&output, &args);
+    let conflict = json(&String::from_utf8_lossy(&output.stdout));
+    let detail = &conflict["details"][0];
+    assert_eq!(field(detail, "error_code"), "DOCUMENT_VERSION_CONFLICT");
+    assert_eq!(field(detail, "document_id"), document);
+
+    drop(folder_cleanup);
+    drop(project_cleanup);
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&home);
+}
