@@ -81,17 +81,17 @@ write needs the user's explicit yes first.
 
 ## Give a team access through a group
 
-A group's instances only help with actions someone holds: from their role,
-or from the group's own base or permissions. If the members' roles already
-allow working on projects, instances are enough; otherwise give the group a
-base or permissions too (see [change.md](change.md)).
+Give the group a level on each instance the team works with: `read`, `write`
+or `manage`. A group's first level on a workspace covers everything in it, now
+and later, so set levels on single projects instead when that is too much.
+Actions a level does not include come from the group's own base or permissions
+(see [change.md](change.md)).
 
 ```bash
 memorylake ag create --name "Atlas team" --description "Everyone working on Atlas"
 memorylake ag member add grp-123 usr-123 usr-456 usr-789
-memorylake access grant workspace ws-123 --group grp-123 --reason "Atlas team works in the Atlas workspace"
-memorylake access grant project proj-123 --group grp-123 --reason "Atlas team works on the Atlas project"
-memorylake ag explain grp-123
+memorylake access set-level project proj-123 --group grp-123 --level write --reason "Atlas team works on the Atlas project"
+memorylake access show project proj-123
 ```
 
 Leaving the team is then one command: `ag member remove grp-123 usr-456`.
@@ -107,11 +107,11 @@ team owner can create roles.
 
    ```bash
    memorylake perm catalog
-   memorylake role create --label "CI reader" --description "Reads the Atlas project for the nightly report"
+   memorylake role create --name "CI reader" --description "Reads the Atlas project for the nightly report"
    memorylake perm rule create --role ci-reader --resource memorylake:project:proj-123 --action project:read --auto-grant-prerequisites --reason "Nightly report reads Atlas"
    ```
 
-   Use the role `key` that `role create` printed in place of `ci-reader`.
+   Use the `group_id` that `role create` printed in place of `ci-reader`.
 
 2. Create the virtual member with that role and check what it holds. Use the
    `principal_id` that `member create` printed:

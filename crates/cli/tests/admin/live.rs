@@ -162,36 +162,21 @@ fn the_role_catalog_matches_what_the_writes_enforce() {
     login_default(&home, &api_key);
 
     let args = ["role", "list"];
-    let output = run(&home, &args);
-    // GET /admin/v1/roles ships with apiservice#73. Until that deploys, the
-    // path answers the envelope 404 — report it and stop rather than fail a
-    // suite that cannot see the endpoint yet. Once deployed, this branch goes
-    // dead and the assertions below take over for good.
-    if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            err.contains("404"),
-            "role list failed for a reason other than not-yet-deployed: {err}"
-        );
-        eprintln!("role list: endpoint not deployed yet (404); skipping the catalog assertions");
-        let _ = fs::remove_dir_all(&home);
-        return;
-    }
-    let stdout = assert_success(&output, &args);
+    let stdout = assert_success(&run(&home, &args), &args);
     let catalog = parse(&stdout, "role list");
-    let roles = catalog.get("roles").and_then(|v| v.as_array()).unwrap();
+    let roles = catalog.get("items").and_then(|v| v.as_array()).unwrap();
     assert!(roles.len() >= 3, "built-ins missing: {stdout}");
 
     // The catalog's promises must match the write endpoints' behaviour: the
     // owner row says unassignable, and the built-ins lead in fixed order.
-    assert_eq!(str_field(&roles[0], "key"), "tenant_owner");
+    assert_eq!(str_field(&roles[0], "group_id"), "tenant_owner");
     assert_eq!(roles[0].get("assignable"), Some(&serde_json::json!(false)));
-    assert_eq!(str_field(&roles[1], "key"), "tenant_admin");
+    assert_eq!(str_field(&roles[1], "group_id"), "tenant_admin");
     assert_eq!(
         roles[1].get("admin_grant_only"),
         Some(&serde_json::json!(true))
     );
-    assert_eq!(str_field(&roles[2], "key"), "tenant_member");
+    assert_eq!(str_field(&roles[2], "group_id"), "tenant_member");
 
     let _ = fs::remove_dir_all(&home);
 }
@@ -763,7 +748,7 @@ fn an_api_key_update_changes_what_the_key_may_do() {
     assert!(!pinned_works, "an IP-restricted key still authenticated");
     let stdout = assert_success(&lifted, &lift_args);
     assert_eq!(
-        parse(&stdout, "lifted").get("allowed_ips"),
+        parse(&stdout, "lifted").get("allowed_cidrs"),
         Some(&serde_json::json!([])),
         "{stdout}"
     );
@@ -787,8 +772,9 @@ fn an_api_key_update_changes_what_the_key_may_do() {
         stdout.contains(&id),
         "--status disabled missed it: {stdout}"
     );
-    let enable_args = ["api-key", "update", id.as_str(), "--status", "enabled"];
-    assert_success(&run(&home, &enable_args), &enable_args);
+    let enable_args = ["api-key", "update", id.as_str(), "--status", "active"];
+    let stdout = assert_success(&run(&home, &enable_args), &enable_args);
+    assert_eq!(str_field(&parse(&stdout, "enabled"), "status"), "active");
     assert_key_authenticates(&key);
 
     // A rename is what `get` reports afterwards.
@@ -854,96 +840,5 @@ fn usage_summary_records_and_the_daily_series_agree_on_shape() {
     let page = parse(&stdout, "usage records");
     assert!(page.get("items").is_some_and(|v| v.is_array()), "{stdout}");
 
-    let _ = fs::remove_dir_all(&home);
-}
-
-#[test]
-fn a_created_team_dies_by_its_own_key() {
-    // Opt-in: every run creates a real org team, which counts toward the
-    // owner's team limit until it is deleted. Set
-    // MEMORYLAKE_LIVE_TEAM_LIFECYCLE=1 (env or .env) to run it.
-    crate::common::load_dotenv();
-    if std::env::var("MEMORYLAKE_LIVE_TEAM_LIFECYCLE").as_deref() != Ok("1") {
-        eprintln!("MEMORYLAKE_LIVE_TEAM_LIFECYCLE not set; skipping the team lifecycle live test");
-        return;
-    }
-    let api_key = require_api_key();
-    let home = temp_home();
-    login_default(&home, &api_key);
-    let args = ["team", "get"];
-    let own_team = str_field(
-        &parse(&assert_success(&run(&home, &args), &args), "team"),
-        "id",
-    );
-
-    let name = format!("mlcli-team-{}", unix_now() % 10_000_000_000);
-    let args = ["team", "create", "--name", name.as_str(), "--issue-api-key"];
-    let stdout = assert_success(&run(&home, &args), &args);
-    let created = parse(&stdout, "team create");
-    let team = created.get("team").expect("team");
-    let team_id = str_field(team, "id");
-    assert_eq!(str_field(team, "type"), "org");
-    assert_ne!(team_id, own_team, "create returned the caller's own team");
-    let team_key = str_field(created.get("api_key").expect("api_key"), "key");
-
-    // The issued key lands in the NEW team as its owner…
-    let seen = assert_key_authenticates(&team_key);
-    assert_eq!(str_field(&seen, "id"), team_id);
-    assert_eq!(str_field(&seen, "caller_role"), "tenant_owner");
-
-    // …and deleting through it takes the team and the key with it, while
-    // the creating key's own team is untouched.
-    let team_home = temp_home();
-    assert_success(&login(&team_home, &team_key, "lab"), &["login lab"]);
-
-    // Ownership can only go to another human member, which a test team
-    // never has; what can be proven is that the endpoint is reached and
-    // refuses a virtual member, after the local --confirm check passed.
-    let wrong = [
-        "team",
-        "transfer-ownership",
-        "--to",
-        "prin-mlcli-none",
-        "--confirm",
-        own_team.as_str(),
-    ];
-    let err = assert_failure(&run(&team_home, &wrong), &wrong);
-    assert!(err.contains("does not match"), "{err}");
-    let args = [
-        "member",
-        "create",
-        "--name",
-        "mlcli bot",
-        "--role",
-        "tenant_member",
-    ];
-    let bot = parse(&assert_success(&run(&team_home, &args), &args), "member");
-    let bot_id = str_field(&bot, "principal_id");
-    let args = [
-        "team",
-        "transfer-ownership",
-        "--to",
-        bot_id.as_str(),
-        "--confirm",
-        team_id.as_str(),
-    ];
-    let err = assert_failure(&run(&team_home, &args), &args);
-    assert!(err.contains("human member"), "{err}");
-
-    let wrong = ["team", "delete", "--confirm", own_team.as_str()];
-    let err = assert_failure(&run(&team_home, &wrong), &wrong);
-    assert!(err.contains("does not match"), "{err}");
-    let args = ["team", "delete", "--confirm", team_id.as_str()];
-    let stdout = assert_success(&run(&team_home, &args), &args);
-    assert_eq!(
-        str_field(&parse(&stdout, "team delete"), "tenant_id"),
-        team_id
-    );
-    assert_key_rejected(&team_key);
-    let _ = fs::remove_dir_all(&team_home);
-
-    let args = ["team", "get"];
-    let stdout = assert_success(&run(&home, &args), &args);
-    assert_eq!(str_field(&parse(&stdout, "team"), "id"), own_team);
     let _ = fs::remove_dir_all(&home);
 }

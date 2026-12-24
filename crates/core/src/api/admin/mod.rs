@@ -6,8 +6,9 @@
 //! per-instance access. It also reads the team's billing and audit log, and
 //! connects IM bots to agents. Same base URL and same key as every other
 //! module here — the management endpoints simply live under `/admin/v1`
-//! instead of `/api/v1`. The team is fixed by the key; nothing in a request
-//! can address a different one.
+//! instead of `/api/v1`, and a few (audit events, levels for access groups)
+//! only on the deployment's platform API. The team is fixed by the key;
+//! nothing in a request can address a different one.
 //!
 //! Write endpoints accept an optional `Idempotency-Key` header: retrying with
 //! the same value replays the first result instead of repeating the write.
@@ -18,22 +19,22 @@
 mod access;
 mod access_groups;
 mod api_keys;
-mod audit_logs;
+mod audit_events;
 mod billing;
 mod integrations;
 mod invitations;
 mod members;
 mod path;
 mod permissions;
-mod roles;
 mod scopes;
 mod team;
 mod types;
 mod usage;
 
 pub use access::{
-    PermissionLevelOptions, ResourceAccess, ResourceKind, ResourceRef, Subject, add_scope_grant,
-    get_permission_level_options, get_resource_access, remove_scope_grant, set_permission_level,
+    PermissionLevelOptions, ResourceAccess, ResourceKind, ResourceRef, add_scope_grant,
+    get_permission_level_options, get_resource_access, remove_scope_grant,
+    set_group_permission_level, set_permission_level,
 };
 pub use access_groups::{
     AccessGroup, AccessGroupExplanation, AccessGroupMember, AccessGroupPermission,
@@ -50,17 +51,17 @@ pub use permissions::{
     list_permission_rules,
 };
 pub use scopes::{
-    AccessGroupScope, AccessScopeEntry, MemberAccessScope, RoleAccessScope, ScopeEntryInput,
-    ScopeInputError, ScopeInstanceInput, SetScopesRequest, parse_scope_entries,
+    AccessGroupScope, AccessScopeEntry, MemberAccessScope, ScopeEntryInput, ScopeInputError,
+    ScopeInstanceInput, SetScopesRequest, parse_scope_entries,
 };
 
 pub use api_keys::{
     CreateApiKeyRequest, ListApiKeysParams, UpdateApiKeyRequest, create_api_key, get_api_key,
     list_api_keys, revoke_api_key, rotate_api_key, update_api_key,
 };
-pub use audit_logs::{
-    AuditLogEntry, ListAuditLogsParams, MAX_AUDIT_ACTIONS, MAX_AUDIT_ACTORS, MAX_AUDIT_TARGET_ID,
-    MAX_AUDIT_TARGET_TYPE, MAX_AUDIT_WINDOW_SECS, list_audit_logs,
+pub use audit_events::{
+    AuditEvent, ListAuditEventsParams, MAX_AUDIT_ACTIONS, MAX_AUDIT_ACTORS, MAX_AUDIT_TARGET_ID,
+    MAX_AUDIT_TARGET_TYPE, MAX_AUDIT_WINDOW_SECS, list_audit_events,
 };
 pub use billing::{
     AlertChannel, AlertThreshold, AutoTopup, AutoTopupAttempt, BalanceAlert, BalanceAlertEvent,
@@ -89,17 +90,15 @@ pub use members::{
     UpdateMemberRequest, create_member, explain_member, get_member, get_member_scope, list_members,
     remove_member, set_member_scope, update_member,
 };
-pub use roles::{
-    CreateRoleRequest, Role, RoleDetail, RoleList, RolePermission, UpdateRoleRequest, create_role,
-    delete_role, get_role, get_role_scope, list_roles, set_role_scope, update_role,
-};
 pub use team::{
-    CreateTeamRequest, create_team, delete_team, get_team, rename_team, transfer_team_ownership,
+    CreateTeamRequest, create_team, delete_team, get_team, list_default_apps, rename_team,
+    transfer_team_ownership,
 };
 pub use types::{
-    ApiKey, ApiKeyCreated, ApiKeyOwner, CreatedTeam, DeletedTeam, Invitation, Member,
-    OwnershipTransfer, Page, Team, Usage, UsageBucket, UsageByMember, UsageByModel, UsagePeriod,
-    UsageQuota, UsageRecord, UsageRecordMember, UsageSummary, UsageSummaryWindow, UsageTotals,
+    ApiKey, ApiKeyCreated, ApiKeyOwner, CreatedTeam, DefaultApp, DefaultApps, DeletedTeam,
+    Invitation, Member, OwnershipTransfer, Page, Team, Usage, UsageBucket, UsageByMember,
+    UsageByModel, UsagePeriod, UsageQuota, UsageRecord, UsageRecordMember, UsageSummary,
+    UsageSummaryWindow, UsageTotals,
 };
 pub use usage::{
     GetUsageParams, ListUsageRecordsParams, MAX_USAGE_WINDOW_DAYS, get_usage, get_usage_summary,

@@ -24,7 +24,7 @@ pub struct CreateApiKeyRequest {
     /// Client IPs or CIDR ranges the key may be used from. Omit for no
     /// restriction.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub allowed_ips: Option<Vec<String>>,
+    pub allowed_cidrs: Option<Vec<String>>,
     /// Model-routing group: a public group or the owner's own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
@@ -46,7 +46,7 @@ pub struct UpdateApiKeyRequest {
     /// request, so renaming splits the key's history.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// `enabled` or `disabled`. An expired key can be enabled only together
+    /// `active` or `disabled`. An expired key can be activated only together
     /// with a future `expires_at`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
@@ -55,7 +55,7 @@ pub struct UpdateApiKeyRequest {
     pub expires_at: Option<i64>,
     /// Replacement IP / CIDR restriction; an empty list removes it.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub allowed_ips: Option<Vec<String>>,
+    pub allowed_cidrs: Option<Vec<String>>,
     /// Model-routing group; `""` clears it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
@@ -75,9 +75,9 @@ pub struct ListApiKeysParams {
     pub page_size: Option<u32>,
     /// Continuation token from a previous page.
     pub continuation_token: Option<String>,
-    /// Case-insensitive substring filter on the key name.
+    /// Case-insensitive substring filter on the key name. Sent as `q`.
     pub name_fuzzy: Option<String>,
-    /// Only keys in this state: `enabled`, `disabled`, or `expired`.
+    /// Only keys in this state: `active`, `disabled`, or `expired`.
     pub status: Option<String>,
     /// Only keys owned by this member. A caller allowed to read only their
     /// own keys is refused (403) for anyone else.
@@ -93,7 +93,7 @@ pub fn list_api_keys(client: &Client, params: &ListApiKeysParams) -> Result<Page
         params.page_size,
         params.continuation_token.as_deref(),
     );
-    push_opt(&mut query, "name_fuzzy", params.name_fuzzy.as_ref());
+    push_opt(&mut query, "q", params.name_fuzzy.as_ref());
     push_opt(&mut query, "status", params.status.as_ref());
     push_opt(
         &mut query,

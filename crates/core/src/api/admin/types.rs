@@ -15,7 +15,7 @@ pub struct Page<T> {
     #[serde(default = "Vec::new")]
     pub items: Vec<T>,
     /// Total items matching the filter across all pages, when the server
-    /// reports one. Some lists (audit logs, credit transactions, usage
+    /// reports one. Some lists (audit events, credit transactions, usage
     /// records) never do; the field is then left out of the output rather
     /// than printed as a misleading `null`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -71,7 +71,7 @@ pub struct Team {
     pub id: String,
     /// Display name.
     pub name: String,
-    /// `personal` (single-user space) or `org` (team with members).
+    /// `personal` (single-user space) or `team` (team with members).
     #[serde(rename = "type")]
     pub team_type: String,
     /// `principal_id` of the team owner (joins to [`Member::principal_id`]).
@@ -101,7 +101,7 @@ pub struct ApiKey {
     /// keys whose plaintext is not retained.
     #[serde(default)]
     pub key_suffix: Option<String>,
-    /// `enabled`, `disabled`, or `expired`.
+    /// `active`, `disabled`, or `expired`.
     pub status: String,
     /// The member this key acts as: its requests carry that member's
     /// permissions and usage is attributed to them.
@@ -110,7 +110,7 @@ pub struct ApiKey {
     /// Client IPs or CIDR ranges the key may be used from. Empty means no
     /// restriction.
     #[serde(default)]
-    pub allowed_ips: Vec<String>,
+    pub allowed_cidrs: Vec<String>,
     /// Model-routing group. Absent means the owner's own group.
     #[serde(default)]
     pub group: Option<String>,
@@ -195,7 +195,7 @@ pub struct Member {
     pub username: Option<String>,
     /// Join time, Unix seconds.
     pub joined_at: i64,
-    /// `active` or `inactive`.
+    /// `active` or `suspended`.
     pub status: String,
     /// Tokens consumed by this member.
     pub used_tokens: i64,
@@ -478,17 +478,36 @@ pub struct UsageRecordMember {
     pub extra: Map<String, Value>,
 }
 
-/// A team just created, with its owner key when one was asked for.
+/// A team just created.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreatedTeam {
     /// The new team.
     pub team: Team,
-    /// Owner API key for the new team, shown exactly once. Present only when
-    /// one was asked for; an idempotent replay omits its secret.
-    #[serde(default)]
-    pub api_key: Option<ApiKeyCreated>,
     /// Fields the CLI does not model yet, kept so printing this never drops
     /// what the server sent.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// The apps the platform suggests installing into a new team.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DefaultApps {
+    /// In the platform's order.
+    #[serde(default = "Vec::new")]
+    pub items: Vec<DefaultApp>,
+    /// Fields the CLI does not model yet.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// One of the [`DefaultApps`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DefaultApp {
+    /// What `install_app_ids` takes when creating a team.
+    pub app_id: String,
+    /// Display name.
+    pub name: String,
+    /// Fields the CLI does not model yet.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }

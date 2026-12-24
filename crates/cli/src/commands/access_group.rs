@@ -20,9 +20,9 @@ const MAX_MEMBERS_PER_ADD: usize = 200;
 
 /// Access group subcommands.
 ///
-/// An access group gives its members extra permissions and access to extra
-/// instances; it never takes access away. See `access` for adding single
-/// instances to a group.
+/// An access group gives its members extra permissions; it never takes
+/// access away. See `access set-level --group` for giving a group a level on
+/// single instances. Roles are listed by `role list`, not here.
 #[derive(Debug, Subcommand)]
 pub enum AccessGroupCommand {
     /// List the team's access groups.
@@ -93,7 +93,7 @@ pub enum AccessGroupCommand {
         idempotency_key: Option<String>,
     },
     /// Explain everything the group grants and where each permission comes
-    /// from, plus the instances it gives access to.
+    /// from.
     Explain {
         /// Access group id (from `access-group list`).
         #[arg(value_parser = parse_non_blank)]
@@ -109,7 +109,7 @@ pub enum AccessGroupCommand {
         #[command(subcommand)]
         command: PermissionsCommand,
     },
-    /// Show or replace the instances the group gives access to.
+    /// Show or replace the group's access scope.
     Scope {
         #[command(subcommand)]
         command: ScopeCommand,
@@ -194,16 +194,17 @@ pub enum PermissionsCommand {
 /// `access-group scope` subcommands.
 #[derive(Debug, Subcommand)]
 pub enum ScopeCommand {
-    /// Show, per resource type, the instances the group gives access to.
+    /// Show the group's access scope, per resource type.
     /// The ETag (on standard error) is what `scope set --if-match` takes.
     Get {
         /// Access group id (from `access-group list`).
         #[arg(value_parser = parse_non_blank)]
         id: String,
     },
-    /// Replace, per listed resource type, the instances the group gives
-    /// access to. Mode `all` removes the type's instances: a group never
-    /// limits anyone.
+    /// Replace the access scope of each listed resource type. The server
+    /// refuses mode `instances` for an access group: give the group a level
+    /// on each instance with `access set-level --group` instead. Only roles
+    /// take instances; see `role scope set`.
     #[command(after_long_help = SCOPE_SET_HELP)]
     Set {
         /// Access group id (from `access-group list`).
@@ -249,7 +250,7 @@ pub fn run(
             page_size,
             continuation_token,
         } => {
-            let data = list_access_groups(&client, page_size, continuation_token.as_deref())
+            let data = list_access_groups(&client, false, page_size, continuation_token.as_deref())
                 .context("list access groups")?;
             print_json(&data)
         }
@@ -274,6 +275,7 @@ pub fn run(
                     base_role_key: base_role,
                     base_access_group_id: base_group,
                     permissions: (!permissions.is_empty()).then_some(permissions),
+                    primary: false,
                 },
                 idempotency_key.as_deref(),
             )

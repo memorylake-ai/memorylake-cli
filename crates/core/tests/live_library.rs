@@ -279,7 +279,7 @@ fn workspace_root_cannot_be_deleted() {
     let refused = delete_item(&client, ROOT_ALIAS);
     match refused {
         Err(Error::Api { message, .. }) => assert!(
-            message.contains("ACCESS_DENIED"),
+            message.contains("DRIVE_SYSTEM_FOLDER_PROTECTED"),
             "expected the root to be protected, got: {message}"
         ),
         other => panic!("deleting the workspace root must fail, got {other:?}"),

@@ -7,7 +7,7 @@ use memorylake_core::api::admin::{
     delete_permission_rule, get_my_permissions, get_permission_catalog, list_permission_rules,
 };
 
-use super::{api_client, parse_non_blank, parse_reason, print_json};
+use super::{api_client, canonical_values, parse_non_blank, parse_reason, print_json};
 
 /// Permission subcommands.
 #[derive(Debug, Subcommand)]
@@ -36,8 +36,9 @@ pub enum RuleCommand {
     /// permission levels, and access-group permissions are not rules; see
     /// `member scope`, `access`, and `access-group`.
     List {
-        /// Only rules of this subject type.
-        #[arg(long, value_parser = ["role", "member"])]
+        /// Only rules of this subject type: `group` (a role; `role` is also
+        /// accepted) or `member`.
+        #[arg(long, value_parser = canonical_values(&["group", "member"], &[("role", "group")]))]
         subject_type: Option<String>,
         /// Only rules of this role key or principal id.
         #[arg(long, requires = "subject_type", value_parser = parse_non_blank)]
@@ -147,7 +148,7 @@ pub fn run(
                 idempotency_key,
             } => {
                 let (subject_type, subject_id) = match (subject.role, subject.member) {
-                    (Some(role), _) => ("role", role),
+                    (Some(role), _) => ("group", role),
                     (None, Some(member)) => ("member", member),
                     (None, None) => unreachable!("clap requires one subject"),
                 };

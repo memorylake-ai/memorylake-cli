@@ -8,7 +8,7 @@ use crate::error::Result;
 
 use super::idempotency_headers;
 use super::path;
-use super::types::{CreatedTeam, DeletedTeam, OwnershipTransfer, Team};
+use super::types::{CreatedTeam, DefaultApps, DeletedTeam, OwnershipTransfer, Team};
 
 /// Request body for renaming the team.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -19,15 +19,13 @@ struct RenameTeamRequest<'a> {
 /// Request body for creating a team.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct CreateTeamRequest {
-    /// Display name of the new org team.
+    /// Display name of the new team.
     pub name: String,
-    /// Also create an owner API key in the new team and return it once.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub issue_api_key: bool,
-    /// Display name of that key. The server defaults it to the team name
-    /// plus " API key".
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub api_key_name: Option<String>,
+    /// Apps to install into it, from [`list_default_apps`]. None is
+    /// installed otherwise; one that cannot be is refused (422) and no team
+    /// is created.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub install_app_ids: Vec<String>,
 }
 
 /// Request body for handing the team to a new owner.
@@ -50,9 +48,9 @@ pub fn rename_team(client: &Client, name: &str, idempotency_key: Option<&str>) -
     )
 }
 
-/// Create a new org team owned by the key's owner. It counts toward the
-/// owner's team limit. The calling key stays in its own team; only the key
-/// returned here (when asked for) addresses the new one.
+/// Create a new team owned by the key's owner. It counts toward the
+/// owner's team limit. The calling key stays in its own team, and no key is
+/// issued for the new one: create it in the console.
 pub fn create_team(
     client: &Client,
     request: &CreateTeamRequest,
@@ -61,7 +59,12 @@ pub fn create_team(
     client.post_data_with_headers(path::TEAMS, request, &idempotency_headers(idempotency_key))
 }
 
-/// Permanently dissolve the key's org team. Every team API key, the calling
+/// List the apps the platform suggests for new teams.
+pub fn list_default_apps(client: &Client) -> Result<DefaultApps> {
+    client.platform().get_data(path::DEFAULT_APPS, &[])
+}
+
+/// Permanently dissolve the key's team. Every team API key, the calling
 /// one included, stops working at once, and a paid subscription is cancelled
 /// first. Personal teams cannot be deleted.
 ///
@@ -70,7 +73,7 @@ pub fn delete_team(client: &Client) -> Result<DeletedTeam> {
     client.delete_data(path::TEAM)
 }
 
-/// Hand the org team to another active human member. The caller becomes an
+/// Hand the team to another active human member. The caller becomes an
 /// admin and loses every owner-only power.
 pub fn transfer_team_ownership(
     client: &Client,

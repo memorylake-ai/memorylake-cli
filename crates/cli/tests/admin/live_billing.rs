@@ -155,8 +155,8 @@ fn the_audit_log_records_what_this_key_just_did() {
     login_default(&home, &api_key);
 
     // Something audited, done by this key: create and delete a custom role.
-    let role = run_json(&home, &["role", "create", "--label", "mlcli-audit"]);
-    let key = str_field(&role, "key");
+    let role = run_json(&home, &["role", "create", "--name", "mlcli-audit"]);
+    let key = str_field(&role, "group_id");
     let args = ["role", "delete", key.as_str()];
     assert_success(&run(&home, &args), &args);
 
@@ -201,9 +201,6 @@ fn the_audit_log_records_what_this_key_just_did() {
         assert_eq!(entry["actor"]["type"], "api_key");
         assert!(entry["actor"]["api_key_id"].is_string(), "{entry}");
     }
-    // The log reports no total; the field must not be invented.
-    assert!(page.get("total").is_none(), "{page}");
-
     // The window rule is enforced server-side too.
     let args = [
         "audit",

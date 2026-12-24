@@ -29,9 +29,11 @@ memorylake role get reviewers
 - A **custom role** is created by the team owner, optionally starting as a
   copy of another role's rules (`--base-role`). The copy is independent: later
   changes to either role do not reach the other.
+- A role is a *primary* access group: `role list` prints it as one, and its
+  `group_id` is the role key every `--role` takes. `ag list` leaves roles out.
 - What a role grants is a set of **permission rules**. Only allow rules
   exist; to take a permission away, delete the rule that grants it.
-- `role get` shows a role's `permissions` with their sources only to callers
+- `role get` shows a role's `role_permissions` with their sources only to callers
   who may manage policies.
 
 ## Permission rules
@@ -69,8 +71,8 @@ member (`member scope`) or for everyone holding a role (`role scope`).
 
 ## Access groups
 
-An access group gives its members **extra** permissions and **extra**
-instances. It never takes anything away.
+An access group gives its members **extra** permissions, and a level on the
+instances it is given one for. It never takes anything away.
 
 - An optional **base**, fixed at creation: a role (`tenant_member`, or
   `tenant_admin`, which needs an owner or admin) or another group. The group
@@ -78,29 +80,27 @@ instances. It never takes anything away.
 - Its **own permissions**, written `<resource_type>:<action>`, for example
   `memorylake:actor:actor:create`. `perm catalog --access-group` lists what
   is accepted.
-- Its **instances** (`ag scope`), the instances it opens to its members, even
-  to members whose own scope leaves them out. Mode `all` for a type removes
-  its instances: a group never limits. Instances only open what a role or
-  group already grants: a group with instances but no permissions gives
-  read to someone whose role reads, and nothing to someone whose role does
-  not.
+- Its **levels** on single instances (`access set-level --group`), which open
+  those instances to its members, even to members whose own scope leaves them
+  out. On a workspace, a group's first level covers everything in it.
+- No instance list of its own: the server refuses `ag scope set` with mode
+  `instances`. Only a member's or a role's scope lists instances.
 
 ## Permission levels
 
-A level is `read`, `write` or `manage` on one instance, set per member with
-`access set-level`. Levels **only add**: a level is the most this member gets
+A level is `read`, `write` or `manage` on one instance, set for a member or an
+access group with `access set-level`. Levels **only add**: a level is the most this member gets
 from levels on that instance, on top of what their role, scope and groups
 already give. Setting `read` for a member whose role lets them write there
 changes nothing; to make them read-only, narrow their role or scope.
 
-- `none` removes every level set on the instance for that member. It is
-  **not a deny**: they keep whatever their role, scope or groups give them.
+- `none` removes the level set on the instance for that member or group. It
+  is **not a deny**: a member keeps whatever their role, scope or groups give them.
 - For a member whose scope leaves the instance out, a level is what opens it,
   and only as far as the level reaches.
 - Lowering someone else's level needs a higher level than theirs there, or
   an owner or admin. The last member who can manage an instance cannot be
   lowered, not even by themselves.
-- Access groups cannot hold levels.
 
 ## Where to look
 

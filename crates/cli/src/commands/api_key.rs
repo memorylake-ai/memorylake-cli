@@ -7,7 +7,7 @@ use memorylake_core::api::admin::{
     list_api_keys, revoke_api_key, rotate_api_key, update_api_key,
 };
 
-use super::{api_client, parse_non_blank, print_json};
+use super::{api_client, canonical_values, parse_non_blank, print_json};
 
 /// API key subcommands.
 #[derive(Debug, Subcommand)]
@@ -24,8 +24,8 @@ pub enum ApiKeyCommand {
         /// Fuzzy filter by key name (partial match).
         #[arg(long = "name")]
         name_fuzzy: Option<String>,
-        /// Only keys in this state.
-        #[arg(long, value_parser = ["enabled", "disabled", "expired"])]
+        /// Only keys in this state (`enabled` is accepted for `active`).
+        #[arg(long, value_parser = canonical_values(&["active", "disabled", "expired"], &[("enabled", "active")]))]
         status: Option<String>,
         /// Only keys owned by this member (principal id, see `member list`).
         #[arg(long = "owner", value_name = "PRINCIPAL_ID")]
@@ -83,9 +83,9 @@ pub enum ApiKeyCommand {
         /// made under, so renaming splits the key's history.
         #[arg(long)]
         name: Option<String>,
-        /// Enable or disable the key. An expired key can be enabled only
-        /// together with a future --expires-at.
-        #[arg(long, value_parser = ["enabled", "disabled"])]
+        /// Turn the key on (`active`, or `enabled`) or off. An expired key
+        /// can be turned on only together with a future --expires-at.
+        #[arg(long, value_parser = canonical_values(&["active", "disabled"], &[("enabled", "active")]))]
         status: Option<String>,
         /// New expiry, Unix seconds; 0 means the key never expires.
         #[arg(long, value_parser = clap::value_parser!(i64).range(0..))]
@@ -223,7 +223,7 @@ pub fn run(
                     name,
                     member_principal_id,
                     expires_at,
-                    allowed_ips: (!allowed_ips.is_empty()).then_some(allowed_ips),
+                    allowed_cidrs: (!allowed_ips.is_empty()).then_some(allowed_ips),
                     group,
                     backup_group,
                     read_only: read_only.then_some(true),
@@ -249,7 +249,7 @@ pub fn run(
             backup_group,
             read_only,
         } => {
-            let allowed_ips = if no_ip_restriction {
+            let allowed_cidrs = if no_ip_restriction {
                 Some(Vec::new())
             } else {
                 (!allowed_ips.is_empty()).then_some(allowed_ips)
@@ -261,7 +261,7 @@ pub fn run(
                     name,
                     status,
                     expires_at,
-                    allowed_ips,
+                    allowed_cidrs,
                     group,
                     backup_group,
                     read_only,
@@ -319,7 +319,7 @@ fn check_future_expiry(expires_at: i64) -> Result<()> {
 /// key: an idempotent replay never carries it, and nothing can fetch it
 /// later, so retrying with the same idempotency key cannot recover it.
 /// `recover` says what to do instead.
-pub(super) fn warn_if_key_withheld(key: Option<&str>, recover: &str) {
+fn warn_if_key_withheld(key: Option<&str>, recover: &str) {
     if key.is_none_or(str::is_empty) {
         eprintln!(
             "note: the response carries no key; it is only sent on the first, \
