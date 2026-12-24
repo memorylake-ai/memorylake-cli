@@ -46,7 +46,7 @@ pub struct ListMembersParams {
     /// Continuation token from a previous page.
     pub continuation_token: Option<String>,
     /// Case-insensitive substring filter on the display name; for owners and
-    /// admins it also matches email and username.
+    /// admins it also matches email and username. Sent as `q`.
     pub name_fuzzy: Option<String>,
     /// Only members holding this role key. An unknown key matches nobody.
     pub role: Option<String>,
@@ -67,7 +67,7 @@ pub fn list_members(client: &Client, params: &ListMembersParams) -> Result<Page<
         params.page_size,
         params.continuation_token.as_deref(),
     );
-    push_opt(&mut query, "name_fuzzy", params.name_fuzzy.as_ref());
+    push_opt(&mut query, "q", params.name_fuzzy.as_ref());
     push_opt(&mut query, "role", params.role.as_ref());
     push_each(&mut query, "email", &params.emails);
     push_opt(&mut query, "member_type", params.member_type.as_ref());

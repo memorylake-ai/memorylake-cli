@@ -55,7 +55,7 @@ owner or admin has to run the diagnosis.
 | Finding | Blocking layer | Typical fix |
 | --- | --- | --- |
 | No source grants the action | role | a rule on a custom role, or an access group with the permission |
-| Action granted, but the type is limited and I is not listed | access scope | `access grant` (adds I to the scope) or a group with I |
+| Action granted, but the type is limited and I is not listed | access scope | `access grant` (adds I to the scope), or a level on I for the member or their group |
 | Action granted only on some instances via `actions` | access scope | edit that instance's `actions` |
 | Level on I is below what is needed | permission level | `access set-level` |
 | `access levels` shows a `blocked_reason` | stated there | follow it |
@@ -88,7 +88,7 @@ memorylake ag explain grp-123
 memorylake ag member list grp-123
 memorylake role get reviewers
 memorylake role scope get reviewers
-memorylake perm rule list --subject-type role --subject-id reviewers
+memorylake perm rule list --subject-type group --subject-id reviewers
 memorylake perm rule list --subject-type member --subject-id usr-123
 ```
 

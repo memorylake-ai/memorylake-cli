@@ -7,8 +7,8 @@
 //! standard error) and `Idempotency-Key`.
 
 use crate::common::stub::{
-    exchange, exchange_with_input, exchange_with_response_headers, request_body, request_header,
-    request_line,
+    exchange, exchange_sequence, exchange_with_input, exchange_with_response_headers, request_body,
+    request_header, request_line,
 };
 use crate::common::{assert_failure, assert_success};
 
@@ -16,7 +16,9 @@ const EMPTY_PAGE: &str = r#"{"success":true,"message":"Operation completed succe
 const EMPTY_DATA: &str =
     r#"{"success":true,"message":"Operation completed successfully","data":{}}"#;
 const RESOURCE_ACCESS: &str = r#"{"success":true,"data":{"resource_type":"memorylake:workspace","instance_id":"ws-1","allowed_count":0,"allowed":[],"blocked":[],"grantable_levels":[]}}"#;
-const ROLE: &str = r#"{"success":true,"data":{"key":"tenant_custom_1","label":"Reviewers","description":null,"built_in":false,"assignable":true,"admin_grant_only":false,"base_role_key":"tenant_member","parent_role_key":"tenant_member"}}"#;
+const ROLE: &str = r#"{"success":true,"data":{"group_id":"tenant_custom_1","name":"Reviewers","kind":"custom","primary":true,"assignable":true,"admin_grant_only":false,"base_role_key":"tenant_member","role_permissions":[],"permissions":[],"member_count":0,"created_by":"","created_at":0,"updated_at":0}}"#;
+const TEAM: &str = r#"{"success":true,"data":{"id":"t-1","name":"Acme","type":"team","owner_principal_id":"prin-0","created_at":1}}"#;
+const GROUP_LEVEL: &str = r#"{"success":true,"data":{"grant":{"subject_kind":"group","subject_id":"g-1","level":"write"},"notified":0,"scope_expanded":false}}"#;
 const MEMBER_SCOPE: &str = r#"{"success":true,"data":{"principal_id":"prin-1","role":"tenant_member","scopes":[{"resource_type":"memorylake:workspace","mode":"all"}]}}"#;
 const GROUP: &str = r#"{"success":true,"data":{"group_id":"g-1","name":"Ops","description":null,"base_role_key":null,"base_access_group_id":null,"permissions":[],"member_count":0,"scope_summary":null,"created_by":"prin-0","created_at":1791800000,"updated_at":1791800000}}"#;
 const GROUP_SCOPE: &str = r#"{"success":true,"data":{"group_id":"g-1","scopes":[]}}"#;
@@ -28,11 +30,11 @@ fn stderr(output: &std::process::Output) -> String {
 }
 
 #[test]
-fn role_create_posts_the_label_and_the_base() {
+fn role_create_posts_a_primary_group() {
     let args = [
         "role",
         "create",
-        "--label",
+        "--name",
         "Reviewers",
         "--base-role",
         "tenant_member",
@@ -42,10 +44,13 @@ fn role_create_posts_the_label_and_the_base() {
     let (request, output) = exchange(ROLE, &args);
     let stdout = assert_success(&output, &args);
 
-    assert_eq!(request_line(&request), "POST /admin/v1/roles HTTP/1.1");
+    assert_eq!(
+        request_line(&request),
+        "POST /admin/v1/access-groups HTTP/1.1"
+    );
     assert_eq!(
         request_body(&request),
-        r#"{"label":"Reviewers","base_role_key":"tenant_member"}"#
+        r#"{"name":"Reviewers","base_role_key":"tenant_member","primary":true}"#
     );
     assert_eq!(
         request_header(&request, "idempotency-key"),
@@ -55,16 +60,23 @@ fn role_create_posts_the_label_and_the_base() {
 }
 
 #[test]
-fn role_update_with_an_empty_description_clears_it() {
-    let args = ["role", "update", "tenant_custom_1", "--description", ""];
-    let (request, output) = exchange(ROLE, &args);
-    assert_success(&output, &args);
+fn role_update_sends_only_what_was_given() {
+    for (flags, body) in [
+        (["--description", ""], r#"{"description":""}"#),
+        (["--name", "Auditors"], r#"{"name":"Auditors"}"#),
+        // The flag's name from before roles became primary groups.
+        (["--label", "Auditors"], r#"{"name":"Auditors"}"#),
+    ] {
+        let args = ["role", "update", "tenant_custom_1", flags[0], flags[1]];
+        let (request, output) = exchange(ROLE, &args);
+        assert_success(&output, &args);
 
-    assert_eq!(
-        request_line(&request),
-        "PATCH /admin/v1/roles/tenant_custom_1 HTTP/1.1"
-    );
-    assert_eq!(request_body(&request), r#"{"description":""}"#);
+        assert_eq!(
+            request_line(&request),
+            "PATCH /admin/v1/access-groups/tenant_custom_1 HTTP/1.1"
+        );
+        assert_eq!(request_body(&request), body);
+    }
 }
 
 #[test]
@@ -75,21 +87,22 @@ fn role_delete_deletes_and_confirms() {
 
     assert_eq!(
         request_line(&request),
-        "DELETE /admin/v1/roles/tenant_custom_1 HTTP/1.1"
+        "DELETE /admin/v1/access-groups/tenant_custom_1 HTTP/1.1"
     );
     assert!(stdout.contains("Deleted"), "{stdout}");
 }
 
 #[test]
 fn scope_get_prints_the_etag_on_standard_error_only() {
-    let scope = r#"{"success":true,"data":{"role_key":"tenant_member","scopes":[]}}"#;
+    let scope =
+        r#"{"success":true,"data":{"group_id":"tenant_member","primary":true,"scopes":[]}}"#;
     let args = ["role", "scope", "get", "tenant_member"];
     let (request, output) = exchange_with_response_headers(scope, &[("ETag", "\"v7\"")], &args);
     let stdout = assert_success(&output, &args);
 
     assert_eq!(
         request_line(&request),
-        "GET /admin/v1/roles/tenant_member/access-scope HTTP/1.1"
+        "GET /admin/v1/access-groups/tenant_member/access-scope HTTP/1.1"
     );
     // Standard output stays pure JSON, so it can be piped back into
     // `scope set --scopes-file -`.
@@ -347,54 +360,64 @@ fn permission_me_reads_the_callers_permissions() {
 
 #[test]
 fn permission_rule_list_filters_ride_the_query_string() {
-    let args = [
-        "perm",
-        "rule",
-        "list",
-        "--subject-type",
-        "role",
-        "--subject-id",
-        "tenant_custom_1",
-        "--page-size",
-        "10",
-    ];
-    let (request, output) = exchange(EMPTY_PAGE, &args);
-    assert_success(&output, &args);
+    // `role` is what the API called a primary group before.
+    for subject_type in ["group", "role"] {
+        let args = [
+            "perm",
+            "rule",
+            "list",
+            "--subject-type",
+            subject_type,
+            "--subject-id",
+            "tenant_custom_1",
+            "--page-size",
+            "10",
+        ];
+        let (request, output) = exchange(EMPTY_PAGE, &args);
+        assert_success(&output, &args);
 
-    assert_eq!(
-        request_line(&request),
-        "GET /admin/v1/permission-rules?subject_type=role&subject_id=tenant_custom_1&page_size=10 HTTP/1.1"
-    );
+        assert_eq!(
+            request_line(&request),
+            "GET /admin/v1/permission-rules?subject_type=group&subject_id=tenant_custom_1&page_size=10 HTTP/1.1"
+        );
+    }
 }
 
 #[test]
 fn permission_rule_create_sends_one_request_for_every_action() {
     let created = r#"{"success":true,"data":{"rules":[],"prerequisite_rule_count":0}}"#;
-    let args = [
-        "perm",
-        "rule",
-        "create",
-        "--member",
-        "prin-1",
-        "--resource",
-        "memorylake:skill",
-        "--action",
-        "skill:read,skill:modify",
-        "--auto-grant-prerequisites",
-        "--reason",
-        "maintainer",
-    ];
-    let (request, output) = exchange(created, &args);
-    assert_success(&output, &args);
+    for (flag, id, subject_type) in [
+        ("--member", "prin-1", "member"),
+        ("--role", "tenant_custom_1", "group"),
+    ] {
+        let args = [
+            "perm",
+            "rule",
+            "create",
+            flag,
+            id,
+            "--resource",
+            "memorylake:skill",
+            "--action",
+            "skill:read,skill:modify",
+            "--auto-grant-prerequisites",
+            "--reason",
+            "maintainer",
+        ];
+        let (request, output) = exchange(created, &args);
+        assert_success(&output, &args);
 
-    assert_eq!(
-        request_line(&request),
-        "POST /admin/v1/permission-rules HTTP/1.1"
-    );
-    assert_eq!(
-        request_body(&request),
-        r#"{"subject_type":"member","subject_id":"prin-1","resource":"memorylake:skill","actions":["skill:read","skill:modify"],"auto_grant_prerequisites":true,"reason":"maintainer"}"#
-    );
+        assert_eq!(
+            request_line(&request),
+            "POST /admin/v1/permission-rules HTTP/1.1"
+        );
+        assert_eq!(
+            request_body(&request),
+            format!(
+                r#"{{"subject_type":"{subject_type}","subject_id":"{id}","resource":"memorylake:skill","actions":["skill:read","skill:modify"],"auto_grant_prerequisites":true,"reason":"maintainer"}}"#
+            )
+        );
+    }
 }
 
 #[test]
@@ -488,15 +511,15 @@ fn access_set_level_on_a_project_names_its_workspace_in_the_body() {
 }
 
 #[test]
-fn access_grant_and_revoke_address_the_group_or_member_grant() {
+fn access_grant_and_revoke_address_the_members_grant() {
     let args = [
-        "access", "grant", "actor", "act-1", "--group", "g-1", "--reason", "ops",
+        "access", "grant", "actor", "act-1", "--member", "prin-1", "--reason", "ops",
     ];
     let (request, output) = exchange(RESOURCE_ACCESS, &args);
     assert_success(&output, &args);
     assert_eq!(
         request_line(&request),
-        "PUT /admin/v1/access/actors/act-1/scope-grants/access-groups/g-1 HTTP/1.1"
+        "PUT /admin/v1/access/actors/act-1/scope-grants/members/prin-1 HTTP/1.1"
     );
     assert_eq!(request_body(&request), r#"{"reason":"ops"}"#);
 
@@ -508,6 +531,85 @@ fn access_grant_and_revoke_address_the_group_or_member_grant() {
     assert_eq!(
         request_line(&request),
         "DELETE /admin/v1/access/actors/act-1/scope-grants/members/prin-1?reason=gone HTTP/1.1"
+    );
+}
+
+/// `access set-level` for group `g-1` on workspace `ws-1`.
+fn set_group_level(level: &'static str) -> [&'static str; 12] {
+    [
+        "access",
+        "set-level",
+        "workspace",
+        "ws-1",
+        "--group",
+        "g-1",
+        "--level",
+        level,
+        "--reason",
+        "ops",
+        "--idempotency-key",
+        "idem-g",
+    ]
+}
+
+#[test]
+fn a_group_level_is_changed_in_place_when_the_group_holds_one() {
+    let args = set_group_level("write");
+    let (requests, output) = exchange_sequence(&[TEAM, GROUP_LEVEL], &args);
+    let stdout = assert_success(&output, &args);
+
+    assert_eq!(request_line(&requests[0]), "GET /admin/v1/team HTTP/1.1");
+    assert_eq!(
+        request_line(&requests[1]),
+        "PATCH /platform/v1/teams/t-1/access/resources/memorylake:workspace/ws-1/grants/group/g-1 HTTP/1.1"
+    );
+    assert_eq!(
+        request_body(&requests[1]),
+        r#"{"level":"write","reason":"ops"}"#
+    );
+    assert!(stdout.contains(r#""level": "write""#), "{stdout}");
+}
+
+#[test]
+fn a_groups_first_level_is_granted_once_the_change_finds_none() {
+    let none = r#"{"success":false,"message":"this subject has no grant of its own on this resource","error_code":"SCOPE_GRANT_NOT_PRESENT"}"#;
+    let args = set_group_level("write");
+    let (requests, output) = exchange_sequence(&[TEAM, none, GROUP_LEVEL], &args);
+    assert_success(&output, &args);
+
+    assert_eq!(
+        request_line(&requests[2]),
+        "POST /platform/v1/teams/t-1/access/resources/memorylake:workspace/ws-1/grants HTTP/1.1"
+    );
+    assert_eq!(
+        request_body(&requests[2]),
+        r#"{"subject_kind":"group","subject_id":"g-1","level":"write","reason":"ops"}"#
+    );
+    assert_eq!(
+        request_header(&requests[2], "idempotency-key"),
+        Some("idem-g")
+    );
+}
+
+#[test]
+fn another_refusal_of_a_group_level_is_reported_not_retried() {
+    // The stub answers two requests only: a POST after the refusal would
+    // fail to connect instead of producing the server's message.
+    let refused = r#"{"success":false,"message":"you cannot share this resource","error_code":"ACCESS_DENIED"}"#;
+    let args = set_group_level("write");
+    let (_, output) = exchange_sequence(&[TEAM, refused], &args);
+    let err = assert_failure(&output, &args);
+    assert!(err.contains("you cannot share this resource"), "{err}");
+}
+
+#[test]
+fn level_none_removes_the_groups_level() {
+    let args = set_group_level("none");
+    let (requests, output) = exchange_sequence(&[TEAM, EMPTY_DATA], &args);
+    assert_success(&output, &args);
+    assert_eq!(
+        request_line(&requests[1]),
+        "DELETE /platform/v1/teams/t-1/access/resources/memorylake:workspace/ws-1/grants/group/g-1?reason=ops HTTP/1.1"
     );
 }
 
@@ -537,13 +639,14 @@ fn role_get_reads_one_role() {
     assert_success(&output, &args);
     assert_eq!(
         request_line(&request),
-        "GET /admin/v1/roles/tenant_custom_1 HTTP/1.1"
+        "GET /admin/v1/access-groups/tenant_custom_1 HTTP/1.1"
     );
 }
 
 #[test]
 fn role_scope_set_puts_the_entries_with_the_reason() {
-    let scope = r#"{"success":true,"data":{"role_key":"tenant_custom_1","scopes":[]}}"#;
+    let scope =
+        r#"{"success":true,"data":{"group_id":"tenant_custom_1","primary":true,"scopes":[]}}"#;
     let args = [
         "role",
         "scope",
@@ -561,7 +664,7 @@ fn role_scope_set_puts_the_entries_with_the_reason() {
 
     assert_eq!(
         request_line(&request),
-        "PUT /admin/v1/roles/tenant_custom_1/access-scope HTTP/1.1"
+        "PUT /admin/v1/access-groups/tenant_custom_1/access-scope HTTP/1.1"
     );
     assert_eq!(
         request_body(&request),

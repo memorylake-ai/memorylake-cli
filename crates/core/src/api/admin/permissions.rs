@@ -69,12 +69,12 @@ pub struct CatalogAction {
     pub extra: Map<String, Value>,
 }
 
-/// A permission rule on a role or a member.
+/// A permission rule on a role (a primary group) or a member.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PermissionRule {
     /// Opaque id; pass it to [`delete_permission_rule`].
     pub rule_id: String,
-    /// `role` or `member`.
+    /// `group` (a role) or `member`.
     pub subject_type: String,
     /// Role key or `principal_id`.
     pub subject_id: String,
@@ -108,7 +108,7 @@ pub struct CreatedPermissionRules {
 /// member.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct CreatePermissionRulesRequest {
-    /// `role` or `member`.
+    /// `group` (a role) or `member`.
     pub subject_type: String,
     /// A custom role key, or a member's `principal_id`. Built-in roles
     /// cannot be changed.
@@ -128,7 +128,7 @@ pub struct CreatePermissionRulesRequest {
 /// Query parameters for listing permission rules.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ListPermissionRulesParams {
-    /// `role` or `member`.
+    /// `group` (a role) or `member`.
     pub subject_type: Option<String>,
     /// Only this subject's rules; needs `subject_type`.
     pub subject_id: Option<String>,

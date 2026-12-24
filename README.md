@@ -816,21 +816,22 @@ authorized by what the key's creator may do in the console.
 ```bash
 memorylake team get
 memorylake team rename --name "New Name"        # owner only
-memorylake team create --name Lab [--issue-api-key [--api-key-name NAME]]
+memorylake team create --name Lab [--install-app APP_ID]...
+memorylake team default-apps            # what --install-app accepts
 memorylake team transfer-ownership --to <principal-id> --confirm <team-id>   # owner only
 memorylake team delete --confirm <team-id>      # owner only, PERMANENT
 
-memorylake key list [--name FUZZY] [--status enabled|disabled|expired] [--owner <principal-id>]
+memorylake key list [--name FUZZY] [--status active|disabled|expired] [--owner <principal-id>]
                     [--page-size N] [--continuation-token TOKEN]
 memorylake key get <id>
 memorylake key create --name ci [--member <principal-id>] [--expires-at UNIX_SECONDS]
                       [--allowed-ip IP_OR_CIDR]... [--group G] [--backup-group G]
-memorylake key update <id> [--name N] [--status enabled|disabled] [--expires-at UNIX_SECONDS|0]
+memorylake key update <id> [--name N] [--status active|disabled] [--expires-at UNIX_SECONDS|0]
                       [--allowed-ip IP_OR_CIDR... | --no-ip-restriction] [--group G] [--backup-group G]
 memorylake key rotate <id>
 memorylake key revoke <id>                      # alias: key delete
 
-memorylake role list                    # what --role below accepts
+memorylake role list                    # --role below takes a group_id from here
 memorylake member list [--name FUZZY] [--role KEY] [--email ADDR]... [--type human|virtual] [--page-size N]
 memorylake member get <principal-id>
 memorylake member create --name "CI Bot" --role tenant_member   # virtual member
@@ -870,8 +871,8 @@ email. (`key update` and `team delete` take none: the API documents none.)
 first and refuse unless `--confirm` repeats the id `team get` reports, so a
 command copied into the wrong profile does not hit whichever team that profile's
 key belongs to. Deleting the team stops every key of it at once — including the
-one that ran the command. `team create --issue-api-key` prints the new team's
-owner key exactly once; the key you ran it with stays in its own team.
+one that ran the command. `team create` issues no key for the new team: create
+one in the console. The key you ran it with stays in its own team.
 
 `usage` reports for the whole team when you may view it, otherwise for you
 alone; `scope` says which. A report or a `usage records` window spans at most 92
@@ -883,14 +884,15 @@ anything is sent. `used_tokens` is what is charged against the balance.
 What a member may do comes from four places, each with its own commands:
 
 - **Role** — what actions holders may take. Built-in roles are fixed; a custom
-  role starts as a copy of one and is changed with permission rules.
+  role starts as a copy of one and is changed with permission rules. The API
+  calls a role a *primary access group*, and that is what `role` commands print:
+  `group_id` is the role's key.
 - **Access scope** — which instances a member, or every holder of a role, may
   reach, per resource type. A scope only limits; it never grants more than the
   role allows.
-- **Access groups** — extra permissions and extra instances for their members.
-  A group only adds.
-- **Permission level** — `read`, `write` or `manage` on one instance, set per
-  member.
+- **Access groups** — extra permissions for their members. A group only adds.
+- **Permission level** — `read`, `write` or `manage` on one instance, set for a
+  member or an access group.
 
 ```bash
 memorylake perm me                              # what your key may do here
@@ -898,10 +900,10 @@ memorylake perm catalog [--access-group]        # resource types and actions rul
 memorylake member explain <principal-id>        # every permission and instance, with its source
 
 memorylake role get <key>
-memorylake role create --label Reviewers [--description D] [--base-role tenant_member]
-memorylake role update <key> [--label L] [--description D|""]
+memorylake role create --name Reviewers [--description D] [--base-role tenant_member]
+memorylake role update <key> [--name N] [--description D|""]
 memorylake role delete <key>
-memorylake perm rule list [--subject-type role|member [--subject-id ID]] [--page-size N]
+memorylake perm rule list [--subject-type group|member [--subject-id ID]] [--page-size N]
 memorylake perm rule create (--role KEY | --member <principal-id>) --resource memorylake:skill
                             --action skill:read[,skill:modify] [--auto-grant-prerequisites] --reason TEXT
 memorylake perm rule delete <rule-id> [--reason TEXT]
@@ -921,9 +923,9 @@ memorylake ag scope get|set <id> ...
 
 memorylake access show <type> <id>              # who can reach the instance, and why
 memorylake access levels <type> <id> --member <principal-id>
-memorylake access set-level <type> <id> --member <principal-id> --level read|write|manage|none --reason TEXT
-memorylake access grant <type> <id> (--member <principal-id> | --group <id>) --reason TEXT
-memorylake access revoke <type> <id> (--member <principal-id> | --group <id>) [--reason TEXT]
+memorylake access set-level <type> <id> (--member <principal-id> | --group <id>) --level read|write|manage|none --reason TEXT
+memorylake access grant <type> <id> --member <principal-id> --reason TEXT
+memorylake access revoke <type> <id> --member <principal-id> [--reason TEXT]
 ```
 
 `<type>` is one of `workspace`, `project`, `actor`, `agent`, `boundary`,
@@ -937,8 +939,8 @@ in access scopes; that one is never filled in for you. Nothing else takes it.
 where `mode` is `all` or `instances`, and replaces the scope of only the types
 it lists. It also accepts what `scope get` printed, edited: read-only fields
 are dropped. Entries that list no instances must be removed first: leaving a
-type out keeps it as it is, and for an access group mode `all` removes its
-instances. Actions a `scope get` reports as `shadowed_actions` (the role no
+type out keeps it as it is. The server refuses mode `instances` for an access
+group; give the group a level with `access set-level --group`. Actions a `scope get` reports as `shadowed_actions` (the role no
 longer grants them) are left out of what is written back, since the server
 refuses them. `scope set --help` shows the whole read-edit-write loop.
 
@@ -984,8 +986,9 @@ team owner, who is always notified. `details set` replaces every field: ones
 left out are cleared.
 
 `audit list` covers the last 7 days unless `--start-time`/`--end-time` say
-otherwise, and at most 92 days; times are Unix seconds, 1 or later. Pages carry no total — follow the
-continuation token, with the same filters, until it is gone. Without permission
+otherwise, and at most 92 days; times are Unix seconds, 1 or later. Up to 20 actions and 20
+actors fit in one query. Follow the continuation token, with the same filters,
+until it is gone. Without permission
 to read the whole team's log you see your own events only. The endpoint has its
 own rate limit (20 requests a minute per key), so page with `--page-size 100`.
 

@@ -1,10 +1,15 @@
 //! `memorylake role` commands.
+//!
+//! The API has no roles of its own: a role is a *primary* access group, and
+//! its key is that group's id. These commands are the access-group calls
+//! narrowed to primary groups.
 
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use memorylake_core::api::admin::{
-    CreateRoleRequest, UpdateRoleRequest, create_role, delete_role, get_role, get_role_scope,
-    list_roles, set_role_scope, update_role,
+    CreateAccessGroupRequest, UpdateAccessGroupRequest, create_access_group, delete_access_group,
+    get_access_group, get_access_group_scope, list_access_groups, set_access_group_scope,
+    update_access_group,
 };
 
 use super::scope_input::{SCOPE_SET_HELP, ScopeSetArgs};
@@ -13,22 +18,31 @@ use super::{api_client, parse_non_blank, print_json, print_json_with_etag};
 /// Role subcommands.
 #[derive(Debug, Subcommand)]
 pub enum RoleCommand {
-    /// List the team's roles: built-ins first, then custom roles. The `key`
-    /// is what `member` and `invitation` commands accept as `--role`.
-    List,
-    /// Get one role, built-in or custom. Its `permissions` (each with where
-    /// it comes from) appear only for callers who may manage policies.
+    /// List the team's roles: built-ins (`kind` preset) first, then custom
+    /// roles. The `group_id` is the role key that `member` and `invitation`
+    /// commands accept as `--role`.
+    List {
+        /// Number of items per page (1–100).
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=100))]
+        page_size: Option<u32>,
+        /// Continuation token from a previous response.
+        #[arg(long)]
+        continuation_token: Option<String>,
+    },
+    /// Get one role, built-in or custom. Its `role_permissions` (each with
+    /// where it comes from) appear only for callers who may manage policies.
     Get {
-        /// Role key (from `role list`).
+        /// Role key (the `group_id` of `role list`).
         #[arg(value_parser = parse_non_blank)]
         key: String,
     },
     /// Create a custom role. Only the team owner may manage roles. What it
     /// grants is then set with `permission rule create --role <key>`.
     Create {
-        /// Display name.
-        #[arg(long, value_parser = parse_non_blank)]
-        label: String,
+        /// Display name, unique among the team's roles and access groups.
+        /// Also accepted as --label.
+        #[arg(long, visible_alias = "label", value_parser = parse_non_blank)]
+        name: String,
         /// Description.
         #[arg(long)]
         description: Option<String>,
@@ -47,9 +61,9 @@ pub enum RoleCommand {
         /// Custom role key.
         #[arg(value_parser = parse_non_blank)]
         key: String,
-        /// New display name.
-        #[arg(long, value_parser = parse_non_blank)]
-        label: Option<String>,
+        /// New display name. Also accepted as --label.
+        #[arg(long, visible_alias = "label", value_parser = parse_non_blank)]
+        name: Option<String>,
         /// New description; "" clears it.
         #[arg(long)]
         description: Option<String>,
@@ -100,12 +114,12 @@ pub enum ScopeCommand {
 /// Execute a `role` subcommand.
 pub fn run(command: RoleCommand, profile: Option<String>, base_url: Option<String>) -> Result<()> {
     if let RoleCommand::Update {
-        label: None,
+        name: None,
         description: None,
         ..
     } = &command
     {
-        bail!("nothing to update; pass --label or --description");
+        bail!("nothing to update; pass --name or --description");
     }
     let scope_request = match &command {
         RoleCommand::Scope {
@@ -117,26 +131,33 @@ pub fn run(command: RoleCommand, profile: Option<String>, base_url: Option<Strin
     let client = api_client(profile, base_url)?;
 
     match command {
-        RoleCommand::List => {
-            let data = list_roles(&client).context("list roles")?;
+        RoleCommand::List {
+            page_size,
+            continuation_token,
+        } => {
+            let data = list_access_groups(&client, true, page_size, continuation_token.as_deref())
+                .context("list roles")?;
             print_json(&data)
         }
         RoleCommand::Get { key } => {
-            let data = get_role(&client, &key).with_context(|| format!("get role `{key}`"))?;
+            let (data, _) =
+                get_access_group(&client, &key).with_context(|| format!("get role `{key}`"))?;
             print_json(&data)
         }
         RoleCommand::Create {
-            label,
+            name,
             description,
             base_role_key,
             idempotency_key,
         } => {
-            let data = create_role(
+            let data = create_access_group(
                 &client,
-                &CreateRoleRequest {
-                    label,
+                &CreateAccessGroupRequest {
+                    name,
                     description,
                     base_role_key,
+                    primary: true,
+                    ..Default::default()
                 },
                 idempotency_key.as_deref(),
             )
@@ -145,14 +166,14 @@ pub fn run(command: RoleCommand, profile: Option<String>, base_url: Option<Strin
         }
         RoleCommand::Update {
             key,
-            label,
+            name,
             description,
             idempotency_key,
         } => {
-            let data = update_role(
+            let data = update_access_group(
                 &client,
                 &key,
-                &UpdateRoleRequest { label, description },
+                &UpdateAccessGroupRequest { name, description },
                 idempotency_key.as_deref(),
             )
             .with_context(|| format!("update role `{key}`"))?;
@@ -162,20 +183,20 @@ pub fn run(command: RoleCommand, profile: Option<String>, base_url: Option<Strin
             key,
             idempotency_key,
         } => {
-            delete_role(&client, &key, idempotency_key.as_deref())
+            delete_access_group(&client, &key, idempotency_key.as_deref())
                 .with_context(|| format!("delete role `{key}`"))?;
             println!("Deleted role `{key}`");
             Ok(())
         }
         RoleCommand::Scope { command } => match command {
             ScopeCommand::Get { key } => {
-                let (data, etag) = get_role_scope(&client, &key)
+                let (data, etag) = get_access_group_scope(&client, &key)
                     .with_context(|| format!("get the scope of role `{key}`"))?;
                 print_json_with_etag(&data, etag.as_deref())
             }
             ScopeCommand::Set { key, input } => {
                 let request = scope_request.expect("parsed above");
-                let data = set_role_scope(&client, &key, &request, input.if_match())
+                let data = set_access_group_scope(&client, &key, &request, input.if_match())
                     .with_context(|| format!("set the scope of role `{key}`"))?;
                 print_json(&data)
             }

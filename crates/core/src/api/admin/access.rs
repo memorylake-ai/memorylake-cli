@@ -2,17 +2,18 @@
 //!
 //! Every shareable resource type answers the same five calls: list who can
 //! access it and why, show and set a member's permission level on it, and
-//! add it to or remove it from a member's access scope or an access group's
-//! instance list.
+//! add it to or remove it from a member's access scope. An access group's
+//! level is set through the platform API, the only one that takes groups.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::api::path::encode_segment;
 use crate::client::Client;
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 use super::path;
+use super::team::get_team;
 use super::{idempotency_headers, push_reason};
 
 /// A resource type that can be shared instance by instance.
@@ -52,6 +53,22 @@ impl ResourceKind {
             Self::DbConnection => "db-connections",
             Self::DbDatasource => "db-datasources",
             Self::Skill => "skills",
+        }
+    }
+
+    /// The type's full name on the platform API.
+    fn type_name(self) -> &'static str {
+        match self {
+            Self::Workspace => "memorylake:workspace",
+            Self::Project => "memorylake:project",
+            Self::Actor => "memorylake:actor",
+            Self::Agent => "memorylake:agent",
+            Self::Boundary => "memorylake:boundary",
+            Self::DbConnection => "memorylake:dbconn",
+            Self::DbDatasource => "memorylake:db_datasource",
+            Self::Skill => "memorylake:skill",
+            Self::WorkspaceActor => "memorylake:workspace_actor",
+            Self::WorkspaceAgent => "memorylake:workspace_agent",
         }
     }
 
@@ -99,31 +116,22 @@ impl ResourceRef {
         }
     }
 
+    /// The levels granted on this instance, on the platform API. There a
+    /// workspace binding's id is `<workspace_id>/<id>`, one encoded segment.
+    fn platform_grants(&self, team_id: &str) -> String {
+        let id = match &self.workspace_id {
+            Some(workspace) if self.kind.needs_workspace() => format!("{workspace}/{}", self.id),
+            _ => self.id.clone(),
+        };
+        path::resource_grants(team_id, self.kind.type_name(), &id)
+    }
+
     /// The workspace to send in a write body: projects only.
     fn workspace_hint(&self) -> Option<&str> {
         self.kind
             .takes_workspace_hint()
             .then_some(self.workspace_id.as_deref())
             .flatten()
-    }
-}
-
-/// Who a scope grant is for.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Subject {
-    /// A member, by `principal_id`.
-    Member(String),
-    /// An access group, by id.
-    AccessGroup(String),
-}
-
-impl Subject {
-    fn segments(&self) -> String {
-        let (kind, id) = match self {
-            Self::Member(id) => ("members", id),
-            Self::AccessGroup(id) => ("access-groups", id),
-        };
-        format!("{kind}/{}", encode_segment(id))
     }
 }
 
@@ -201,9 +209,9 @@ pub fn get_permission_level_options(
     principal_id: &str,
 ) -> Result<PermissionLevelOptions> {
     let path = format!(
-        "{}/permission-levels/{}/options",
+        "{}/permission-levels/members/{}/options",
         resource.base(),
-        Subject::Member(principal_id.to_string()).segments()
+        encode_segment(principal_id)
     );
     client.get_data(&path, &[])
 }
@@ -220,9 +228,9 @@ pub fn set_permission_level(
     idempotency_key: Option<&str>,
 ) -> Result<ResourceAccess> {
     let path = format!(
-        "{}/permission-levels/{}",
+        "{}/permission-levels/members/{}",
         resource.base(),
-        Subject::Member(principal_id.to_string()).segments()
+        encode_segment(principal_id)
     );
     client.put_data_with_headers(
         &path,
@@ -235,16 +243,77 @@ pub fn set_permission_level(
     )
 }
 
-/// Add the instance to a limited member's access scope or to an access
-/// group's instance list. Repeating it changes nothing.
+#[derive(Serialize)]
+struct ChangeGroupLevelRequest<'a> {
+    level: &'a str,
+    reason: &'a str,
+}
+
+#[derive(Serialize)]
+struct GrantGroupLevelRequest<'a> {
+    subject_kind: &'a str,
+    subject_id: &'a str,
+    level: &'a str,
+    reason: &'a str,
+}
+
+/// Error code of a change to, or removal of, a level the subject does not
+/// hold.
+const GRANT_NOT_PRESENT: &str = "SCOPE_GRANT_NOT_PRESENT";
+
+/// Set an access group's final level on the instance: `read`, `write`,
+/// `manage`, or `none`, which removes it (404 when the group holds none).
+///
+/// The platform API splits this into granting a first level and changing one
+/// already held, so the change is tried first. A first level on a workspace
+/// covers everything in it. The answer is printed as sent: the affected row
+/// and a summary of who can access the instance.
+pub fn set_group_permission_level(
+    client: &Client,
+    resource: &ResourceRef,
+    group_id: &str,
+    level: &str,
+    reason: &str,
+    idempotency_key: Option<&str>,
+) -> Result<Value> {
+    let grants = resource.platform_grants(&get_team(client)?.id);
+    let grant = format!("{grants}/group/{}", encode_segment(group_id));
+    let platform = client.platform();
+    if level == "none" {
+        let mut query = Vec::new();
+        push_reason(&mut query, Some(reason));
+        return platform.delete_data_with_query_and_headers(&grant, &query, &[]);
+    }
+    match platform.patch_data(&grant, &ChangeGroupLevelRequest { level, reason }) {
+        Err(Error::Api { code, .. }) if code.as_deref() == Some(GRANT_NOT_PRESENT) => platform
+            .post_data_with_headers(
+                &grants,
+                &GrantGroupLevelRequest {
+                    subject_kind: "group",
+                    subject_id: group_id,
+                    level,
+                    reason,
+                },
+                &idempotency_headers(idempotency_key),
+            ),
+        other => other,
+    }
+}
+
+/// Add the instance to a limited member's access scope. Repeating it changes
+/// nothing.
 pub fn add_scope_grant(
     client: &Client,
     resource: &ResourceRef,
-    subject: &Subject,
+    principal_id: &str,
     reason: &str,
     idempotency_key: Option<&str>,
 ) -> Result<ResourceAccess> {
-    let path = format!("{}/scope-grants/{}", resource.base(), subject.segments());
+    let path = format!(
+        "{}/scope-grants/members/{}",
+        resource.base(),
+        encode_segment(principal_id)
+    );
     client.put_data_with_headers(
         &path,
         &ScopeGrantRequest {
@@ -255,17 +324,21 @@ pub fn add_scope_grant(
     )
 }
 
-/// Remove the instance from a member's access scope or an access group's
-/// instance list (404 when it is not there). Removing a limited member's
+/// Remove the instance from a member's access scope (404 when it is not
+/// there). Removing a limited member's
 /// last instance is refused (409): it would lift the limit instead.
 pub fn remove_scope_grant(
     client: &Client,
     resource: &ResourceRef,
-    subject: &Subject,
+    principal_id: &str,
     reason: Option<&str>,
     idempotency_key: Option<&str>,
 ) -> Result<ResourceAccess> {
-    let path = format!("{}/scope-grants/{}", resource.base(), subject.segments());
+    let path = format!(
+        "{}/scope-grants/members/{}",
+        resource.base(),
+        encode_segment(principal_id)
+    );
     let mut query = Vec::new();
     push_reason(&mut query, reason);
     client.delete_data_with_query_and_headers(&path, &query, &idempotency_headers(idempotency_key))
@@ -297,6 +370,22 @@ mod tests {
         assert_eq!(
             at(ResourceKind::WorkspaceAgent, "ag-1", Some("ws-1")).base(),
             "/admin/v1/access/workspaces/ws-1/agents/ag-1"
+        );
+    }
+
+    #[test]
+    fn platform_grants_name_the_type_and_encode_a_binding_as_one_segment() {
+        assert_eq!(
+            at(ResourceKind::DbConnection, "c-1", None).platform_grants("t-1"),
+            "/teams/t-1/access/resources/memorylake:dbconn/c-1/grants"
+        );
+        assert_eq!(
+            at(ResourceKind::Project, "p-1", Some("ws-1")).platform_grants("t-1"),
+            "/teams/t-1/access/resources/memorylake:project/p-1/grants"
+        );
+        assert_eq!(
+            at(ResourceKind::WorkspaceAgent, "ag-1", Some("ws-1")).platform_grants("t-1"),
+            "/teams/t-1/access/resources/memorylake:workspace_agent/ws-1%2Fag-1/grants"
         );
     }
 

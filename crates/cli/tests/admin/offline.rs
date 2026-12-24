@@ -81,21 +81,9 @@ fn bad_input_is_rejected_locally_before_credentials_are_needed() {
         (vec!["usage", "records", "--kind", "chat"], "invalid value"),
         // The report's flags belong to the bare report, not to a subcommand.
         (vec!["usage", "--daily", "summary"], "cannot be used with"),
-        (
-            vec!["team", "create", "--name", "Lab", "--api-key-name", "k"],
-            "--issue-api-key",
-        ),
         (vec!["team", "create", "--name", " "], "must not be empty"),
         (
-            vec![
-                "team",
-                "create",
-                "--name",
-                "Lab",
-                "--issue-api-key",
-                "--api-key-name",
-                "",
-            ],
+            vec!["team", "create", "--name", "Lab", "--install-app", ""],
             "must not be empty",
         ),
         (vec!["team", "delete"], "--confirm"),
@@ -215,13 +203,15 @@ fn bad_access_control_input_is_rejected_locally() {
         (
             vec![
                 "access",
-                "grant",
+                "set-level",
                 "workspace",
                 "ws-1",
                 "--member",
                 "p",
                 "--group",
                 "g",
+                "--level",
+                "read",
                 "--reason",
                 "r",
             ],
@@ -323,6 +313,33 @@ fn bad_access_control_input_is_rejected_locally() {
             "cannot be used with",
         ),
         (add_too_many, "at most 200"),
+        // Access groups hold levels; only members have a scope to add to.
+        (
+            vec![
+                "access",
+                "grant",
+                "workspace",
+                "ws-1",
+                "--group",
+                "g-1",
+                "--reason",
+                "r",
+            ],
+            "--group",
+        ),
+        (
+            vec![
+                "access",
+                "set-level",
+                "workspace",
+                "ws-1",
+                "--level",
+                "read",
+                "--reason",
+                "r",
+            ],
+            "required",
+        ),
         // `role`.
         (
             vec!["role", "update", "tenant_custom_1"],
@@ -465,7 +482,7 @@ fn bad_access_control_input_is_rejected_locally() {
 
 #[test]
 fn bad_billing_and_audit_input_is_rejected_locally() {
-    let too_many_actions = (0..51)
+    let too_many_actions = (0..21)
         .map(|i| format!("a:{i}"))
         .collect::<Vec<_>>()
         .join(",");
@@ -604,7 +621,7 @@ fn bad_billing_and_audit_input_is_rejected_locally() {
         ),
         (
             vec!["audit", "list", "--action", too_many_actions.as_str()],
-            "at most 50 --action",
+            "at most 20 --action",
         ),
         (
             vec!["audit", "list", "--target-type", long_target_type.as_str()],

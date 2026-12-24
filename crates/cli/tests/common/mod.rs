@@ -153,12 +153,19 @@ const RATE_LIMIT_ATTEMPTS: u32 = 8;
 /// the request was refused without effect, so repeating even a write is
 /// safe. Stubbed (wire) tests never see a 429 and run once.
 pub fn run(home: &Path, args: &[&str]) -> Output {
+    retry_rate_limited(|| {
+        isolated(home, args)
+            .output()
+            .unwrap_or_else(|err| panic!("spawn memorylake {}: {err}", args.join(" ")))
+    })
+}
+
+/// Repeat `attempt_once` while it ends in an HTTP 429; see [`run`].
+fn retry_rate_limited(attempt_once: impl Fn() -> Output) -> Output {
     let mut pause = Duration::from_secs(2);
     let mut attempt = 1;
     loop {
-        let output = isolated(home, args)
-            .output()
-            .unwrap_or_else(|err| panic!("spawn memorylake {}: {err}", args.join(" ")));
+        let output = attempt_once();
         let rate_limited = !output.status.success()
             && String::from_utf8_lossy(&output.stderr).contains("HTTP 429");
         if !rate_limited || attempt == RATE_LIMIT_ATTEMPTS {
@@ -201,8 +208,13 @@ pub fn isolated(home: &Path, args: &[&str]) -> Command {
 
 /// [`run`] with `stdin` written to the child's standard input and extra
 /// environment variables set, for commands that read a document, a password,
-/// or other input from `-` or the environment.
+/// or other input from `-` or the environment. Retries a 429 like [`run`],
+/// writing the same input again.
 pub fn run_with_input(home: &Path, args: &[&str], stdin: &str, envs: &[(&str, &str)]) -> Output {
+    retry_rate_limited(|| run_with_input_once(home, args, stdin, envs))
+}
+
+fn run_with_input_once(home: &Path, args: &[&str], stdin: &str, envs: &[(&str, &str)]) -> Output {
     use std::io::Write;
     use std::process::Stdio;
 

@@ -107,7 +107,7 @@ fn every_billing_read_reaches_its_endpoint() {
         (
             preview,
             vec!["billing", "subscription", "preview-change", "--plan", "2"],
-            "GET /admin/v1/billing/subscription/plan-change-preview?plan_id=2",
+            "GET /admin/v1/billing/subscription:previewPlanChange?plan_id=2",
         ),
     ] {
         let (request, output) = exchange(response, &args);
@@ -262,8 +262,8 @@ fn an_invoice_pdf_is_written_under_a_safe_default_name() {
 }
 
 #[test]
-fn audit_log_filters_repeat_and_ride_the_query_string() {
-    let page = r#"{"success":true,"data":{"items":[{"id":"9","created_at":1,"category":"management","action":"member:change_role","actor":{"type":"api_key","principal_id":"p-1","api_key_id":"42"},"result":"succeeded","reason":"why"}]}}"#;
+fn audit_log_filters_ride_the_query_string_of_the_teams_events() {
+    let page = r#"{"success":true,"data":{"items":[{"id":"9","occurred_at":1,"category":"management","action":"member:change_role","actor":{"type":"api_key","principal_id":"p-1","api_key_id":"42"},"targets":[{"type":"principal","id":"p-3"}],"result":"succeeded","reason":"why","context":{"ip":"192.0.2.1"}}]}}"#;
     let args = [
         "audit",
         "list",
@@ -289,16 +289,18 @@ fn audit_log_filters_repeat_and_ride_the_query_string() {
         "--page-size",
         "100",
     ];
-    let (request, output) = exchange(page, &args);
+    let team = r#"{"success":true,"data":{"id":"t-1","name":"Acme","type":"team","owner_principal_id":"p-1","created_at":1}}"#;
+    let (requests, output) = exchange_sequence(&[team, page], &args);
     let stdout = assert_success(&output, &args);
 
     assert_eq!(
-        request_line(&request),
-        "GET /admin/v1/audit-logs?page_size=100&category=management&action=member%3Achange_role&action=member%3Aremove&actor_id=p-1&actor_id=p-2&target_type=principal&target_id=p-3&result=failed&start_time=100&end_time=200 HTTP/1.1"
+        request_line(&requests[1]),
+        "GET /platform/v1/teams/t-1/audit-events?page_size=100&category=management&action=member%3Achange_role%2Cmember%3Aremove&actor_id=p-1%2Cp-2&target_type=principal&target_id=p-3&result=failed&start_time=100&end_time=200 HTTP/1.1"
     );
     let printed: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-    // The log returns no total, and none is invented; unmodelled fields
-    // survive.
+    // No total came back, and none is invented; unmodelled fields survive.
     assert!(printed.get("total").is_none(), "{stdout}");
     assert_eq!(printed["items"][0]["reason"], "why");
+    assert_eq!(printed["items"][0]["targets"][0]["id"], "p-3");
+    assert_eq!(printed["items"][0]["context"]["ip"], "192.0.2.1");
 }
