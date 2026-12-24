@@ -124,7 +124,7 @@ fn the_permission_reads_agree_with_each_other() {
     let args = ["role", "scope", "get", "tenant_member"];
     let output = run(&home, &args);
     let scope = parse(&assert_success(&output, &args), "role scope");
-    assert_eq!(str_field(&scope, "role_key"), "tenant_member");
+    assert_eq!(str_field(&scope, "group_id"), "tenant_member");
     assert!(etag(&output).starts_with('"'), "{}", etag(&output));
 
     // Built-in roles' rules are listed but not editable — and the server
@@ -136,7 +136,7 @@ fn the_permission_reads_agree_with_each_other() {
             "rule",
             "list",
             "--subject-type",
-            "role",
+            "group",
             "--subject-id",
             "tenant_member",
         ],
@@ -152,13 +152,13 @@ fn the_permission_reads_agree_with_each_other() {
     let rule_id = str_field(&rules[0], "rule_id");
     let args = ["perm", "rule", "delete", rule_id.as_str()];
     let err = assert_failure(&run(&home, &args), &args);
-    assert!(err.contains("built-in"), "{err}");
+    assert!(err.contains("preset groups"), "{err}");
 
     let _ = fs::remove_dir_all(&home);
 }
 
 #[test]
-fn an_access_group_grants_its_instances_and_honours_if_match() {
+fn an_access_group_holds_a_level_and_honours_if_match() {
     let api_key = require_api_key();
     let home = temp_home();
     login_default(&home, &api_key);
@@ -213,40 +213,38 @@ fn an_access_group_grants_its_instances_and_honours_if_match() {
         "the new permission must be in effect: {explained}"
     );
 
-    // Granting an instance makes the group show up on it, and in the
-    // group's own scope; revoking undoes both.
-    let grant = [
-        "access",
-        "grant",
-        "workspace",
-        workspace.as_str(),
-        "--group",
-        id,
-        "--reason",
-        "mlcli live test",
-    ];
-    assert!(allowed_subjects(&run_json(&home, &grant)).contains(&group_id));
-    let shown = run_json(&home, &["access", "show", "workspace", workspace.as_str()]);
-    assert!(allowed_subjects(&shown).contains(&group_id), "{shown}");
-    let scope = run_json(&home, &["ag", "scope", "get", id]);
-    assert_eq!(
-        scope_instances(&scope, "memorylake:workspace"),
-        vec![workspace.clone()]
-    );
-
-    let revoke = [
-        "access",
-        "revoke",
-        "workspace",
-        workspace.as_str(),
-        "--group",
-        id,
-        "--reason",
-        "mlcli live test",
-    ];
-    assert!(!allowed_subjects(&run_json(&home, &revoke)).contains(&group_id));
-    let scope = run_json(&home, &["ag", "scope", "get", id]);
-    assert!(scope_instances(&scope, "memorylake:workspace").is_empty());
+    // A level makes the group show up on the instance, whether it is the
+    // group's first there or replaces one; `none` takes it off again.
+    let level = |value: &'static str| {
+        run_json(
+            &home,
+            &[
+                "access",
+                "set-level",
+                "workspace",
+                workspace.as_str(),
+                "--group",
+                id,
+                "--level",
+                value,
+                "--reason",
+                "mlcli live test",
+            ],
+        )
+    };
+    let on_workspace = || {
+        allowed_subjects(&run_json(
+            &home,
+            &["access", "show", "workspace", workspace.as_str()],
+        ))
+        .contains(&group_id)
+    };
+    level("read");
+    assert!(on_workspace(), "the group's first level is not listed");
+    level("write");
+    assert!(on_workspace(), "the group's changed level is not listed");
+    level("none");
+    assert!(!on_workspace(), "the group's removed level is still listed");
 
     let args = ["ag", "delete", id];
     assert_success(&run(&home, &args), &args);
@@ -263,26 +261,26 @@ fn a_custom_role_carries_its_rules_and_scope_until_deleted() {
     let home = temp_home();
     login_default(&home, &api_key);
     let workspace = scratch_workspace(&home);
-    let label = unique_name("role");
+    let name = unique_name("role");
 
     let role = run_json(
         &home,
         &[
             "role",
             "create",
-            "--label",
-            label.as_str(),
+            "--name",
+            name.as_str(),
             "--base-role",
             "tenant_member",
         ],
     );
-    let key = str_field(&role, "key");
+    let key = str_field(&role, "group_id");
     let key = key.as_str();
     assert_eq!(str_field(&role, "base_role_key"), "tenant_member");
 
-    let renamed = format!("{label}-2");
-    let role = run_json(&home, &["role", "update", key, "--label", renamed.as_str()]);
-    assert_eq!(str_field(&role, "label"), renamed);
+    let renamed = format!("{name}-2");
+    let role = run_json(&home, &["role", "update", key, "--name", renamed.as_str()]);
+    assert_eq!(str_field(&role, "name"), renamed);
 
     // A rule added to the role is listed as editable, and gone once deleted.
     let created = run_json(
@@ -315,7 +313,7 @@ fn a_custom_role_carries_its_rules_and_scope_until_deleted() {
         "rule",
         "list",
         "--subject-type",
-        "role",
+        "group",
         "--subject-id",
         key,
         "--page-size",
@@ -481,8 +479,8 @@ fn a_scope_limits_what_a_members_own_key_sees() {
     run_json(&home, &on_other("revoke"));
     assert_eq!(visible_workspaces(&member_home), vec![limited_to.clone()]);
 
-    // An access group the member joins adds its instances on top, and
-    // `member explain` names the group as the source.
+    // An access group the member joins reaches an instance through its
+    // level there, on top of the member's own limit.
     let group_name = unique_name("ag");
     let group = run_json(&home, &["ag", "create", "--name", group_name.as_str()]);
     let group_id = str_field(&group, "group_id");
@@ -491,30 +489,18 @@ fn a_scope_limits_what_a_members_own_key_sees() {
         &home,
         &[
             "access",
-            "grant",
+            "set-level",
             "workspace",
             other.as_str(),
             "--group",
             group_id.as_str(),
+            "--level",
+            "read",
             "--reason",
             "mlcli live test",
         ],
     );
     assert_eq!(visible_workspaces(&member_home), both);
-    let explained = run_json(&home, &["member", "explain", pid]);
-    let via_group = explained
-        .get("scopes")
-        .and_then(|v| v.as_array())
-        .into_iter()
-        .flatten()
-        .flat_map(|entry| entry.get("instances").and_then(|v| v.as_array()))
-        .flatten()
-        .find(|instance| instance.get("id").and_then(|v| v.as_str()) == Some(other.as_str()))
-        .unwrap_or_else(|| panic!("{other} missing from the explanation: {explained}"));
-    assert!(
-        via_group.to_string().contains(group_id.as_str()),
-        "{via_group}"
-    );
 
     // A permission level set here is what `access levels` reports; `none`
     // removes it.

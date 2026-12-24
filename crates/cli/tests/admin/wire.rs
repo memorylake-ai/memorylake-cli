@@ -14,7 +14,7 @@ const EMPTY_DATA: &str =
 
 #[test]
 fn team_get_reads_the_team_endpoint() {
-    let team = r#"{"success":true,"data":{"id":"t-1","name":"Acme","type":"org","owner_principal_id":"prin-1","created_at":1756000000,"caller_role":"tenant_owner"}}"#;
+    let team = r#"{"success":true,"data":{"id":"t-1","name":"Acme","type":"team","owner_principal_id":"prin-1","created_at":1756000000,"caller_role":"tenant_owner"}}"#;
     let (request, output) = exchange(team, &["team", "get"]);
     let stdout = assert_success(&output, &["team", "get"]);
 
@@ -27,7 +27,7 @@ fn team_get_reads_the_team_endpoint() {
 
 #[test]
 fn team_rename_patches_the_name_and_carries_the_idempotency_key() {
-    let team = r#"{"success":true,"data":{"id":"t-1","name":"Renamed","type":"org","owner_principal_id":"prin-1","created_at":1756000000}}"#;
+    let team = r#"{"success":true,"data":{"id":"t-1","name":"Renamed","type":"team","owner_principal_id":"prin-1","created_at":1756000000}}"#;
     let args = [
         "team",
         "rename",
@@ -69,7 +69,7 @@ fn api_key_list_filters_ride_the_query_string() {
 
     assert_eq!(
         request_line(&request),
-        "GET /admin/v1/api-keys?page_size=5&continuation_token=tok&name_fuzzy=ci HTTP/1.1"
+        "GET /admin/v1/api-keys?page_size=5&continuation_token=tok&q=ci HTTP/1.1"
     );
 }
 
@@ -110,7 +110,7 @@ fn api_key_rotate_posts_to_the_rotate_endpoint() {
 
     assert_eq!(
         request_line(&request),
-        "POST /admin/v1/api-keys/42/rotate HTTP/1.1"
+        "POST /admin/v1/api-keys/42:rotate HTTP/1.1"
     );
     assert!(
         request
@@ -142,16 +142,24 @@ fn the_key_alias_reaches_the_same_endpoint() {
 }
 
 #[test]
-fn role_list_reads_the_catalog() {
-    let roles = r#"{"success":true,"data":{"roles":[{"key":"tenant_owner","label":"Owner","built_in":true,"assignable":false,"admin_grant_only":false},{"key":"tenant_custom_a1","label":"Ops","description":"billing","built_in":false,"assignable":true,"admin_grant_only":false,"parent_role_key":"tenant_member"}]}}"#;
-    let (request, output) = exchange(roles, &["role", "list"]);
-    let stdout = assert_success(&output, &["role", "list"]);
+fn role_list_reads_the_primary_groups() {
+    let roles = r#"{"success":true,"data":{"items":[{"group_id":"tenant_owner","name":"Owner","kind":"preset","primary":true,"assignable":false,"admin_grant_only":false,"member_count":1,"permissions":[],"created_by":"","created_at":0,"updated_at":0},{"group_id":"tenant_custom_a1","name":"Ops","description":"billing","kind":"custom","primary":true,"assignable":true,"admin_grant_only":false,"base_role_key":"tenant_member","member_count":0,"permissions":[],"created_by":"","created_at":0,"updated_at":0}],"total":2}}"#;
+    let args = ["role", "list", "--page-size", "50"];
+    let (request, output) = exchange(roles, &args);
+    let stdout = assert_success(&output, &args);
 
-    assert_eq!(request_line(&request), "GET /admin/v1/roles HTTP/1.1");
-    assert!(
-        stdout.contains("tenant_custom_a1") && stdout.contains("admin_grant_only"),
-        "catalog not printed: {stdout}"
+    assert_eq!(
+        request_line(&request),
+        "GET /admin/v1/access-groups?primary=true&page_size=50 HTTP/1.1"
     );
+    for field in [
+        r#""group_id": "tenant_custom_a1""#,
+        r#""kind": "preset""#,
+        r#""base_role_key": "tenant_member""#,
+        r#""admin_grant_only": false"#,
+    ] {
+        assert!(stdout.contains(field), "missing {field}: {stdout}");
+    }
 }
 
 #[test]
@@ -288,7 +296,7 @@ fn usage_sends_the_period_bounds() {
 const USAGE: &str = r#"{"success":true,"data":{"scope":"team","period":{"start_date":"2026-08-01","end_date":"2026-08-27","timezone":"Asia/Shanghai"},"quota":{"available_tokens":1000,"unlimited":false},"totals":{"requests":1,"prompt_tokens":2,"completion_tokens":3,"used_tokens":4},"by_model":[{"model":"gpt-5.4","requests":1,"prompt_tokens":2,"completion_tokens":3,"used_tokens":4}]}}"#;
 
 /// An org team as `team get` reads it.
-const ORG_TEAM: &str = r#"{"success":true,"data":{"id":"t-1","name":"Acme","type":"org","owner_principal_id":"prin-1","created_at":1756000000,"caller_role":"tenant_owner"}}"#;
+const TEAM: &str = r#"{"success":true,"data":{"id":"t-1","name":"Acme","type":"team","owner_principal_id":"prin-1","created_at":1756000000,"caller_role":"tenant_owner"}}"#;
 
 /// One member as the roster reports it.
 const MEMBER: &str = r#"{"success":true,"data":{"principal_id":"prin-b","display_name":"CI Bot","member_type":"virtual","role":"tenant_member","joined_at":1756000000,"status":"active","used_tokens":0,"max_tokens":5000}}"#;
@@ -412,7 +420,7 @@ fn api_key_list_filters_by_status_and_owner() {
 fn api_key_get_keeps_the_fields_production_returns() {
     // Measured 2026-10-12: every key now carries its suffix, owner, IP
     // restriction and system flag.
-    let key = r#"{"success":true,"data":{"id":"12756","name":"ci","key_prefix":"10ff777d","key_suffix":"c26c","status":"enabled","created_at":1789616227,"allowed_ips":["10.0.0.0/8"],"owner":{"principal_id":"prin-1","display_name":"A","member_type":"human"},"is_system":false,"group":"g-1"}}"#;
+    let key = r#"{"success":true,"data":{"id":"12756","name":"ci","key_prefix":"10ff777d","key_suffix":"c26c","status":"active","created_at":1789616227,"allowed_cidrs":["10.0.0.0/8"],"owner":{"principal_id":"prin-1","display_name":"A","member_type":"human"},"is_system":false,"group":"g-1"}}"#;
     let args = ["api-key", "get", "12756"];
     let (request, output) = exchange(key, &args);
     let stdout = assert_success(&output, &args);
@@ -452,13 +460,13 @@ fn api_key_create_sends_ip_restriction_and_routing_groups() {
 
     assert_eq!(
         request_body(&request),
-        r#"{"name":"ci","allowed_ips":["10.0.0.1","192.168.0.0/16"],"group":"g-1","backup_group":"g-2"}"#
+        r#"{"name":"ci","allowed_cidrs":["10.0.0.1","192.168.0.0/16"],"group":"g-1","backup_group":"g-2"}"#
     );
 }
 
 #[test]
 fn api_key_update_patches_only_the_given_fields() {
-    let key = r#"{"success":true,"data":{"id":"42","name":"renamed","key_prefix":"abc12345","status":"disabled","created_at":1,"allowed_ips":[],"is_system":false}}"#;
+    let key = r#"{"success":true,"data":{"id":"42","name":"renamed","key_prefix":"abc12345","status":"disabled","created_at":1,"allowed_cidrs":[],"is_system":false}}"#;
     let args = [
         "api-key",
         "update",
@@ -482,7 +490,7 @@ fn api_key_update_patches_only_the_given_fields() {
     );
     assert_eq!(
         request_body(&request),
-        r#"{"name":"renamed","status":"disabled","expires_at":0,"allowed_ips":[],"group":""}"#
+        r#"{"name":"renamed","status":"disabled","expires_at":0,"allowed_cidrs":[],"group":""}"#
     );
 }
 
@@ -580,27 +588,15 @@ fn invitation_list_repeats_the_email_filter() {
 }
 
 #[test]
-fn role_list_keeps_the_base_role() {
-    let roles = r#"{"success":true,"data":{"roles":[{"key":"auditor","label":"Auditor","built_in":false,"assignable":true,"admin_grant_only":false,"base_role_key":"tenant_member","parent_role_key":"tenant_member"}]}}"#;
-    let args = ["role", "list"];
-    let (_, output) = exchange(roles, &args);
-    let stdout = assert_success(&output, &args);
-
-    assert!(
-        stdout.contains(r#""base_role_key": "tenant_member""#),
-        "{stdout}"
-    );
-}
-
-#[test]
-fn team_create_posts_the_name_and_prints_the_one_time_key() {
-    let created = r#"{"success":true,"data":{"team":{"id":"t-9","name":"Lab","type":"org","owner_principal_id":"prin-1","created_at":1},"api_key":{"id":"99","name":"Lab API key","key_prefix":"abcdefgh","key":"sk-new"}}}"#;
+fn team_create_installs_the_named_apps() {
+    let created = r#"{"success":true,"data":{"team":{"id":"t-9","name":"Lab","type":"team","owner_principal_id":"prin-1","created_at":1}}}"#;
     let args = [
         "team",
         "create",
         "--name",
         "Lab",
-        "--issue-api-key",
+        "--install-app",
+        "app-1,app-2",
         "--idempotency-key",
         "idem-t",
     ];
@@ -610,7 +606,7 @@ fn team_create_posts_the_name_and_prints_the_one_time_key() {
     assert_eq!(request_line(&request), "POST /admin/v1/teams HTTP/1.1");
     assert_eq!(
         request_body(&request),
-        r#"{"name":"Lab","issue_api_key":true}"#
+        r#"{"name":"Lab","install_app_ids":["app-1","app-2"]}"#
     );
     assert!(
         request
@@ -618,12 +614,26 @@ fn team_create_posts_the_name_and_prints_the_one_time_key() {
             .contains("idempotency-key: idem-t"),
         "{request}"
     );
-    assert!(stdout.contains("sk-new"), "{stdout}");
+    assert!(stdout.contains(r#""id": "t-9""#), "{stdout}");
 }
 
 #[test]
-fn team_create_without_a_key_sends_only_the_name() {
-    let created = r#"{"success":true,"data":{"team":{"id":"t-9","name":"Lab","type":"org","owner_principal_id":"prin-1","created_at":1}}}"#;
+fn team_default_apps_reads_the_platform_api() {
+    let apps = r#"{"success":true,"data":{"items":[{"app_id":"app-1","name":"Reports"}]}}"#;
+    let args = ["team", "default-apps"];
+    let (request, output) = exchange(apps, &args);
+    let stdout = assert_success(&output, &args);
+
+    assert_eq!(
+        request_line(&request),
+        "GET /platform/v1/me/default-apps HTTP/1.1"
+    );
+    assert!(stdout.contains(r#""app_id": "app-1""#), "{stdout}");
+}
+
+#[test]
+fn team_create_without_apps_sends_only_the_name() {
+    let created = r#"{"success":true,"data":{"team":{"id":"t-9","name":"Lab","type":"team","owner_principal_id":"prin-1","created_at":1}}}"#;
     let args = ["team", "create", "--name", "Lab"];
     let (request, output) = exchange(created, &args);
     assert_success(&output, &args);
@@ -635,7 +645,7 @@ fn team_create_without_a_key_sends_only_the_name() {
 fn team_delete_reads_the_team_then_deletes_it() {
     let deleted = r#"{"success":true,"data":{"tenant_id":"t-1","dissolved_at":1791800000,"subscription_canceled":false}}"#;
     let args = ["team", "delete", "--confirm", "t-1"];
-    let (requests, output) = exchange_sequence(&[ORG_TEAM, deleted], &args);
+    let (requests, output) = exchange_sequence(&[TEAM, deleted], &args);
     let stdout = assert_success(&output, &args);
 
     assert_eq!(request_line(&requests[0]), "GET /admin/v1/team HTTP/1.1");
@@ -650,7 +660,7 @@ fn team_delete_with_the_wrong_id_never_sends_the_delete() {
     // The stub answers one request only: a DELETE after the GET would fail
     // to connect instead of producing the refusal below.
     let args = ["team", "delete", "--confirm", "t-2"];
-    let (request, output) = exchange(ORG_TEAM, &args);
+    let (request, output) = exchange(TEAM, &args);
     let err = assert_failure(&output, &args);
 
     assert_eq!(request_line(&request), "GET /admin/v1/team HTTP/1.1");
@@ -667,7 +677,7 @@ fn team_delete_of_a_personal_team_is_refused_locally() {
     let (_, output) = exchange(personal, &args);
     let err = assert_failure(&output, &args);
 
-    assert!(err.contains("only org teams"), "{err}");
+    assert!(err.contains("personal team"), "{err}");
 }
 
 #[test]
@@ -683,13 +693,13 @@ fn team_transfer_ownership_confirms_then_posts_the_new_owner() {
         "--idempotency-key",
         "idem-x",
     ];
-    let (requests, output) = exchange_sequence(&[ORG_TEAM, transferred], &args);
+    let (requests, output) = exchange_sequence(&[TEAM, transferred], &args);
     let stdout = assert_success(&output, &args);
 
     assert_eq!(request_line(&requests[0]), "GET /admin/v1/team HTTP/1.1");
     assert_eq!(
         request_line(&requests[1]),
-        "POST /admin/v1/team/transfer-ownership HTTP/1.1"
+        "POST /admin/v1/team:transferOwnership HTTP/1.1"
     );
     assert_eq!(
         request_body(&requests[1]),
@@ -710,7 +720,7 @@ fn team_transfer_ownership_confirms_then_posts_the_new_owner() {
 
 #[test]
 fn fields_the_cli_does_not_model_are_printed_as_sent() {
-    let team = r#"{"success":true,"data":{"id":"t-1","name":"Acme","type":"org","owner_principal_id":"prin-1","created_at":1756000000,"region":"us-east","limits":{"seats":5}}}"#;
+    let team = r#"{"success":true,"data":{"id":"t-1","name":"Acme","type":"team","owner_principal_id":"prin-1","created_at":1756000000,"region":"us-east","limits":{"seats":5}}}"#;
     let args = ["team", "get"];
     let (_, output) = exchange(team, &args);
     let stdout = assert_success(&output, &args);
@@ -728,7 +738,7 @@ fn api_key_create_and_update_send_read_only() {
     assert_eq!(request_line(&request), "POST /admin/v1/api-keys HTTP/1.1");
     assert!(request.contains(r#""read_only":true"#), "{request}");
 
-    let updated = r#"{"success":true,"data":{"id":"42","name":"ci","key_prefix":"abc12345","status":"enabled","created_at":1700000000}}"#;
+    let updated = r#"{"success":true,"data":{"id":"42","name":"ci","key_prefix":"abc12345","status":"active","created_at":1700000000}}"#;
     let args = ["api-key", "update", "42", "--read-only", "false"];
     let (request, output) = exchange(updated, &args);
     assert_success(&output, &args);
@@ -750,4 +760,21 @@ fn api_key_rotate_sends_old_key_expires_in() {
         "{request}"
     );
     assert!(stdout.contains("previous_key_expires_at"), "{stdout}");
+}
+
+#[test]
+fn enabled_is_still_accepted_for_an_active_key() {
+    let args = ["api-key", "list", "--status", "enabled"];
+    let (request, output) = exchange(EMPTY_PAGE, &args);
+    assert_success(&output, &args);
+    assert_eq!(
+        request_line(&request),
+        "GET /admin/v1/api-keys?status=active HTTP/1.1"
+    );
+
+    let key = r#"{"success":true,"data":{"id":"42","name":"ci","key_prefix":"abc12345","status":"active","created_at":1}}"#;
+    let args = ["api-key", "update", "42", "--status", "enabled"];
+    let (request, output) = exchange(key, &args);
+    assert_success(&output, &args);
+    assert_eq!(request_body(&request), r#"{"status":"active"}"#);
 }

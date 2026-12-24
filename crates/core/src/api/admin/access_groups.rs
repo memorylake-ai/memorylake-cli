@@ -1,9 +1,16 @@
 //! Access groups (`/admin/v1/access-groups`).
 //!
-//! An access group gives its members extra permissions and access to extra
-//! instances; it never takes access away. Its permissions come from an
-//! optional base (a role or another group, fixed at creation) plus its own
-//! list.
+//! Two kinds share these endpoints. A **primary** group is what a member is in
+//! the team: everyone belongs to exactly one, set through the `role` field of
+//! member and invitation writes, whose value is the group's id. The CLI calls
+//! these roles. Every team has three (`tenant_owner`, `tenant_admin`,
+//! `tenant_member`); what a custom one grants is set with permission rules,
+//! and its access scope limits its members.
+//!
+//! Any **other** group gives its members extra permissions, and can hold a
+//! permission level on single instances; it never takes access away. Its
+//! permissions come from an optional base (a role or another group, fixed at
+//! creation) plus its own list.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -165,7 +172,9 @@ pub struct CreateAccessGroupRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     /// Base role: `tenant_member` or `tenant_admin` (the latter needs an
-    /// owner or admin). Exclusive with `base_access_group_id`.
+    /// owner or admin). Exclusive with `base_access_group_id`. A primary
+    /// group may also name a custom primary group; it starts with a copy of
+    /// that group's permission rules.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_role_key: Option<String>,
     /// Base access group. Exclusive with `base_role_key`.
@@ -174,6 +183,10 @@ pub struct CreateAccessGroupRequest {
     /// Permissions on top of the base.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub permissions: Option<Vec<AccessGroupPermission>>,
+    /// Create a primary group (a role). Only the team owner may, and it takes
+    /// neither `base_access_group_id` nor `permissions`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub primary: bool,
 }
 
 /// Request body for renaming or re-describing an access group.
@@ -198,13 +211,19 @@ struct SetPermissionsRequest<'a> {
     reason: &'a str,
 }
 
-/// List the team's access groups.
+/// List the team's access groups: with `primary` the primary groups (the
+/// three built-in ones first, then custom ones oldest-first; any member may
+/// read them), otherwise the others only.
 pub fn list_access_groups(
     client: &Client,
+    primary: bool,
     page_size: Option<u32>,
     continuation_token: Option<&str>,
 ) -> Result<Page<AccessGroup>> {
     let mut query = Vec::new();
+    if primary {
+        query.push(("primary", "true".to_string()));
+    }
     push_page_query(&mut query, page_size, continuation_token);
     client.get_data(path::ACCESS_GROUPS, &query)
 }
@@ -244,7 +263,8 @@ pub fn update_access_group(
 }
 
 /// Delete an access group; its members lose what it gave them. Refused
-/// (409) while other groups are based on it.
+/// (409) while other groups are based on it, and for a primary group while
+/// any member is in it.
 pub fn delete_access_group(client: &Client, id: &str, idempotency_key: Option<&str>) -> Result<()> {
     client
         .delete_data_with_headers::<EmptyData>(
@@ -316,8 +336,8 @@ pub fn set_access_group_permissions(
     )
 }
 
-/// Return the instances the group gives access to, and the `ETag`
-/// [`set_access_group_scope`] takes as `If-Match`.
+/// Return the group's access scope and the `ETag` [`set_access_group_scope`]
+/// takes as `If-Match`. A primary group's scope limits its members.
 pub fn get_access_group_scope(
     client: &Client,
     id: &str,
@@ -325,8 +345,10 @@ pub fn get_access_group_scope(
     client.get_data_with_etag(&path::access_group_scope(id), &[])
 }
 
-/// Replace, per listed resource type, the instances the group gives access
-/// to. Mode `all` removes the type's instances: a group never limits anyone.
+/// Replace the scope of each listed resource type for everyone in a primary
+/// group. A scope limits; it never grants more than the group allows. The
+/// owner group cannot be limited (409), and other groups take no instances
+/// (400): give them a level with [`super::set_group_permission_level`].
 pub fn set_access_group_scope(
     client: &Client,
     id: &str,

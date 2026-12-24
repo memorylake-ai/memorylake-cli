@@ -3,8 +3,8 @@
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use memorylake_core::api::admin::{
-    ListAuditLogsParams, MAX_AUDIT_ACTIONS, MAX_AUDIT_ACTORS, MAX_AUDIT_TARGET_ID,
-    MAX_AUDIT_TARGET_TYPE, MAX_AUDIT_WINDOW_SECS, list_audit_logs,
+    ListAuditEventsParams, MAX_AUDIT_ACTIONS, MAX_AUDIT_ACTORS, MAX_AUDIT_TARGET_ID,
+    MAX_AUDIT_TARGET_TYPE, MAX_AUDIT_WINDOW_SECS, list_audit_events,
 };
 
 use super::{api_client, parse_non_blank, print_json};
@@ -26,12 +26,12 @@ pub enum AuditLogCommand {
         category: Option<String>,
         /// Only this action, e.g. member:change_role, api_key:create or
         /// billing:set_balance_alert (the `action` of earlier events). Repeat,
-        /// or separate with commas, for several (at most 50).
+        /// or separate with commas, for several (at most 20).
         #[arg(long = "action", value_delimiter = ',', value_parser = parse_non_blank)]
         actions: Vec<String>,
         /// Only events performed by this member (principal id, from `member
         /// list`). Repeat, or separate with commas, for several (at most
-        /// 100). Also accepted as --member, as in `usage records`.
+        /// 20). Also accepted as --member, as in `usage records`.
         #[arg(long = "actor", visible_alias = "member", value_name = "PRINCIPAL_ID", value_delimiter = ',', value_parser = parse_non_blank)]
         actor_ids: Vec<String>,
         /// Only events on this kind of target, e.g. principal (at most 32
@@ -114,9 +114,9 @@ pub fn run(
     }
 
     let client = api_client(profile, base_url)?;
-    let data = list_audit_logs(
+    let data = list_audit_events(
         &client,
-        &ListAuditLogsParams {
+        &ListAuditEventsParams {
             page_size,
             continuation_token,
             category,
@@ -129,6 +129,6 @@ pub fn run(
             end_time,
         },
     )
-    .context("list audit logs")?;
+    .context("list audit events")?;
     print_json(&data)
 }

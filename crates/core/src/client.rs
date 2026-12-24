@@ -194,6 +194,23 @@ impl Client {
         &self.base_url
     }
 
+    /// The same client, aimed at the platform API of the same deployment.
+    ///
+    /// Part of team management is served only under `/openapi/platform/v1`,
+    /// next to the `/openapi/memorylake` this client's base URL normally ends
+    /// in. A base URL without that ending (a proxy, a test stub) gets the
+    /// platform prefix appended.
+    pub(crate) fn platform(&self) -> Self {
+        let root = self
+            .base_url
+            .strip_suffix("/memorylake")
+            .unwrap_or(&self.base_url);
+        Self {
+            base_url: format!("{root}/platform/v1"),
+            ..self.clone()
+        }
+    }
+
     /// Perform a GET and deserialize the API `data` payload.
     pub fn get_data<T>(&self, path: &str, query: &[(&str, String)]) -> Result<T>
     where

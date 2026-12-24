@@ -3,8 +3,8 @@
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand, ValueEnum};
 use memorylake_core::api::admin::{
-    ResourceKind, ResourceRef, Subject, add_scope_grant, get_permission_level_options,
-    get_resource_access, remove_scope_grant, set_permission_level,
+    ResourceKind, ResourceRef, add_scope_grant, get_permission_level_options, get_resource_access,
+    remove_scope_grant, set_group_permission_level, set_permission_level,
 };
 
 use memorylake_core::{Client, Paths, ResolveOverrides, resolve};
@@ -35,18 +35,21 @@ pub enum AccessCommand {
         #[arg(long, value_name = "PRINCIPAL_ID", value_parser = parse_non_blank)]
         member: String,
     },
-    /// Set a member's final level on the instance. `none` removes the level
-    /// set here — it is not a deny: the member keeps what their role, scope,
-    /// or access groups give them. The last member who can manage the
-    /// instance cannot be lowered.
+    /// Set a member's or access group's final level on the instance. `none`
+    /// removes the level set here — it is not a deny: a member keeps what
+    /// their role, scope, or access groups give them. The last member who can
+    /// manage the instance cannot be lowered.
+    ///
+    /// Giving a group a level is how its members reach an instance; on a
+    /// workspace, a group's first level covers everything in it. For a group
+    /// the answer is the changed row and a summary, not the list `access
+    /// show` prints.
     SetLevel {
         #[command(flatten)]
         target: Target,
-        /// Member principal id (from `member list`). Access groups cannot hold
-        /// levels.
-        #[arg(long, value_name = "PRINCIPAL_ID", value_parser = parse_non_blank)]
-        member: String,
-        /// The member's final level here.
+        #[command(flatten)]
+        subject: SubjectArgs,
+        /// Their final level here.
         #[arg(long, value_parser = ["read", "write", "manage", "none"])]
         level: String,
         /// Why the change is made; recorded in the audit log.
@@ -56,13 +59,16 @@ pub enum AccessCommand {
         #[arg(long, value_parser = parse_non_blank)]
         idempotency_key: Option<String>,
     },
-    /// Add the instance to a limited member's access scope, or to an access
-    /// group's instance list. Repeating it changes nothing.
+    /// Add the instance to a limited member's access scope. Repeating it
+    /// changes nothing. For an access group, see `access set-level --group`.
     Grant {
         #[command(flatten)]
         target: Target,
-        #[command(flatten)]
-        subject: SubjectArgs,
+        /// The member (from `member list`), whose access scope must already
+        /// be limited to listed instances of this type (see `member scope
+        /// get`).
+        #[arg(long, value_name = "PRINCIPAL_ID", value_parser = parse_non_blank)]
+        member: String,
         /// Why the change is made; recorded in the audit log.
         #[arg(long, value_parser = parse_reason)]
         reason: String,
@@ -70,14 +76,15 @@ pub enum AccessCommand {
         #[arg(long, value_parser = parse_non_blank)]
         idempotency_key: Option<String>,
     },
-    /// Remove the instance from a member's access scope or an access group's
-    /// instance list. Removing a limited member's last instance is refused:
-    /// it would lift the limit instead.
+    /// Remove the instance from a member's access scope. Removing a limited
+    /// member's last instance is refused: it would lift the limit instead.
+    /// For an access group, see `access set-level --group`.
     Revoke {
         #[command(flatten)]
         target: Target,
-        #[command(flatten)]
-        subject: SubjectArgs,
+        /// The member (from `member list`).
+        #[arg(long, value_name = "PRINCIPAL_ID", value_parser = parse_non_blank)]
+        member: String,
         /// Why; recorded in the audit log.
         #[arg(long, value_parser = parse_reason)]
         reason: Option<String>,
@@ -173,27 +180,16 @@ impl Target {
     }
 }
 
-/// Who a scope grant is for.
+/// Who a permission level is for.
 #[derive(Debug, Args)]
 #[group(required = true, multiple = false)]
 pub struct SubjectArgs {
-    /// A member (from `member list`), whose access scope must already be
-    /// limited to listed instances of this type (see `member scope get`).
+    /// A member (from `member list`).
     #[arg(long, value_name = "PRINCIPAL_ID", value_parser = parse_non_blank)]
     member: Option<String>,
     /// An access group (from `access-group list`).
     #[arg(long, value_name = "GROUP_ID", value_parser = parse_non_blank)]
     group: Option<String>,
-}
-
-impl SubjectArgs {
-    fn subject(&self) -> Subject {
-        match (&self.member, &self.group) {
-            (Some(member), _) => Subject::Member(member.clone()),
-            (None, Some(group)) => Subject::AccessGroup(group.clone()),
-            (None, None) => unreachable!("clap requires one subject"),
-        }
-    }
 }
 
 /// Execute an `access` subcommand.
@@ -230,42 +226,57 @@ pub fn run(
             return print_json(&data);
         }
         AccessCommand::SetLevel {
-            member,
+            subject: SubjectArgs { member, group },
             level,
             reason,
             idempotency_key,
             ..
-        } => set_permission_level(
-            &client,
-            &resource,
-            &member,
-            &level,
-            &reason,
-            idempotency_key.as_deref(),
-        )
-        .context("set permission level")?,
+        } => match (member, group) {
+            (Some(member), _) => set_permission_level(
+                &client,
+                &resource,
+                &member,
+                &level,
+                &reason,
+                idempotency_key.as_deref(),
+            )
+            .context("set permission level")?,
+            (None, Some(group)) => {
+                let data = set_group_permission_level(
+                    &client,
+                    &resource,
+                    &group,
+                    &level,
+                    &reason,
+                    idempotency_key.as_deref(),
+                )
+                .context("set the group's permission level")?;
+                return print_json(&data);
+            }
+            (None, None) => unreachable!("clap requires one subject"),
+        },
         AccessCommand::Grant {
-            subject,
+            member,
             reason,
             idempotency_key,
             ..
         } => add_scope_grant(
             &client,
             &resource,
-            &subject.subject(),
+            &member,
             &reason,
             idempotency_key.as_deref(),
         )
         .context("grant access")?,
         AccessCommand::Revoke {
-            subject,
+            member,
             reason,
             idempotency_key,
             ..
         } => remove_scope_grant(
             &client,
             &resource,
-            &subject.subject(),
+            &member,
             reason.as_deref(),
             idempotency_key.as_deref(),
         )

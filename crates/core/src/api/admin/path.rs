@@ -7,12 +7,11 @@
 use crate::api::path::encode_segment;
 
 pub(super) const TEAM: &str = "/admin/v1/team";
-pub(super) const TEAM_TRANSFER_OWNERSHIP: &str = "/admin/v1/team/transfer-ownership";
+pub(super) const TEAM_TRANSFER_OWNERSHIP: &str = "/admin/v1/team:transferOwnership";
 pub(super) const TEAMS: &str = "/admin/v1/teams";
 pub(super) const API_KEYS: &str = "/admin/v1/api-keys";
 pub(super) const MEMBERS: &str = "/admin/v1/members";
 pub(super) const INVITATIONS: &str = "/admin/v1/invitations";
-pub(super) const ROLES: &str = "/admin/v1/roles";
 pub(super) const USAGE: &str = "/admin/v1/usage";
 pub(super) const USAGE_SUMMARY: &str = "/admin/v1/usage/summary";
 pub(super) const USAGE_RECORDS: &str = "/admin/v1/usage/records";
@@ -21,7 +20,6 @@ pub(super) const ACCESS: &str = "/admin/v1/access";
 pub(super) const MY_PERMISSIONS: &str = "/admin/v1/me/permissions";
 pub(super) const PERMISSION_CATALOG: &str = "/admin/v1/permission-catalog";
 pub(super) const PERMISSION_RULES: &str = "/admin/v1/permission-rules";
-pub(super) const AUDIT_LOGS: &str = "/admin/v1/audit-logs";
 pub(super) const INTEGRATIONS: &str = "/admin/v1/integrations";
 pub(super) const CREDIT_BALANCE: &str = "/admin/v1/billing/credit-balance";
 pub(super) const BALANCE_ALERT: &str = "/admin/v1/billing/credit-balance/alert";
@@ -33,14 +31,32 @@ pub(super) const INVOICES: &str = "/admin/v1/billing/invoices";
 pub(super) const ORDERS: &str = "/admin/v1/billing/orders";
 pub(super) const PAYMENT_METHODS: &str = "/admin/v1/billing/payment-methods";
 pub(super) const SUBSCRIPTION: &str = "/admin/v1/billing/subscription";
-pub(super) const PLAN_CHANGE_PREVIEW: &str = "/admin/v1/billing/subscription/plan-change-preview";
+pub(super) const PLAN_CHANGE_PREVIEW: &str = "/admin/v1/billing/subscription:previewPlanChange";
+
+// Served by the platform API only; see [`crate::Client::platform`].
+pub(super) const DEFAULT_APPS: &str = "/me/default-apps";
+
+/// Audit events of a team, on the platform API.
+pub(super) fn audit_events(team_id: &str) -> String {
+    format!("/teams/{}/audit-events", encode_segment(team_id))
+}
+
+/// Levels granted on one resource, on the platform API. `resource_type` is a
+/// full name such as `memorylake:project`.
+pub(super) fn resource_grants(team_id: &str, resource_type: &str, id: &str) -> String {
+    format!(
+        "/teams/{}/access/resources/{resource_type}/{}/grants",
+        encode_segment(team_id),
+        encode_segment(id)
+    )
+}
 
 pub(super) fn api_key(id: &str) -> String {
     format!("{API_KEYS}/{}", encode_segment(id))
 }
 
 pub(super) fn api_key_rotate(id: &str) -> String {
-    format!("{}/rotate", api_key(id))
+    format!("{}:rotate", api_key(id))
 }
 
 pub(super) fn member(principal_id: &str) -> String {
@@ -57,14 +73,6 @@ pub(super) fn member_effective(principal_id: &str) -> String {
 
 pub(super) fn invitation(id: &str) -> String {
     format!("{INVITATIONS}/{}", encode_segment(id))
-}
-
-pub(super) fn role(key: &str) -> String {
-    format!("{ROLES}/{}", encode_segment(key))
-}
-
-pub(super) fn role_scope(key: &str) -> String {
-    format!("{}/access-scope", role(key))
 }
 
 pub(super) fn access_group(id: &str) -> String {
@@ -126,7 +134,7 @@ mod tests {
     #[test]
     fn id_paths_take_the_typical_ids_verbatim() {
         assert_eq!(api_key("42"), "/admin/v1/api-keys/42");
-        assert_eq!(api_key_rotate("42"), "/admin/v1/api-keys/42/rotate");
+        assert_eq!(api_key_rotate("42"), "/admin/v1/api-keys/42:rotate");
         assert_eq!(
             member("prin-b83fa7f09f19487f"),
             "/admin/v1/members/prin-b83fa7f09f19487f"

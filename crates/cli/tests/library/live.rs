@@ -229,7 +229,7 @@ fn deleting_the_workspace_root_is_refused() {
     let args = ["library", "delete", "MY_SPACE"];
     let err = assert_failure(&run(&home, &args), &args);
     assert!(
-        err.contains("ACCESS_DENIED"),
+        err.contains("DRIVE_SYSTEM_FOLDER_PROTECTED"),
         "the workspace root must be protected: {err}"
     );
 

@@ -10,8 +10,8 @@ Choose the smallest tool that does the job:
 | Goal | Tool |
 | --- | --- |
 | Let a member reach one more instance they are scoped out of | `access grant --member` |
-| Let several people reach an instance | `access grant --group` |
-| Give a member a level on one instance (adds only) | `access set-level` |
+| Let several people reach an instance | an access group with `access set-level --group` |
+| Give a member a level on one instance (adds only) | `access set-level --member` |
 | Limit a member to certain instances of a type | `member scope set` |
 | Limit everyone with a role | `role scope set` |
 | Allow a new kind of action | `perm rule create` on a custom role, or a group permission |
@@ -19,7 +19,7 @@ Choose the smallest tool that does the job:
 ## Per instance: grant, revoke, level
 
 ```bash
-memorylake access grant project proj-123 --group grp-123 --reason "Atlas reviewers need the project, per Bob"
+memorylake access set-level project proj-123 --group grp-123 --level read --reason "Atlas reviewers read the project, per Bob"
 memorylake access grant project proj-123 --member usr-123 --reason "Alice joins Atlas, per Bob"
 memorylake access revoke project proj-123 --member usr-123 --reason "Alice left Atlas"
 memorylake access set-level project proj-123 --member usr-123 --level read --reason "Read-only reviewer"
@@ -33,8 +33,8 @@ memorylake access set-level project proj-123 --member usr-123 --level read --rea
 - `revoke` refuses to remove a limited member's last instance of a type,
   because that would lift the limit instead. Narrow the scope with
   `member scope set` if that is the intent.
-- `grant` and `revoke` with `--group` change the group's instance list.
-- `set-level` sets the member's level here: `read`, `write`, `manage`, or
+- `grant` and `revoke` take members only. A group gets a level instead.
+- `set-level` sets the member's or group's level here: `read`, `write`, `manage`, or
   `none`. Levels only add (see [model.md](model.md)): `read` does not take
   writing away from someone whose role allows it, and `none` only removes the
   levels set here. The last member who can manage the instance cannot be
@@ -83,18 +83,17 @@ printed:
   server refuses them.
 
 The same loop works for `role scope get|set <role key>` (everyone holding the
-role) and `ag scope get|set <group id>` (the group's extra instances; mode
-`all` there removes the type's instances).
+role). An access group takes no instances this way; give it levels.
 
 ## Custom roles and rules
 
 Only the team owner manages roles. Built-in roles cannot change.
 
 ```bash
-memorylake role create --label Reviewers --description "Read projects and their documents"
+memorylake role create --name Reviewers --description "Read projects and their documents"
 memorylake perm catalog
 memorylake perm rule create --role reviewers --resource memorylake:project --action project:read --auto-grant-prerequisites --reason "Reviewers read projects"
-memorylake perm rule list --subject-type role --subject-id reviewers
+memorylake perm rule list --subject-type group --subject-id reviewers
 memorylake perm rule delete rule-123 --reason "Reviewers no longer read databases"
 memorylake member set-role usr-123 --role reviewers
 ```
@@ -120,15 +119,13 @@ memorylake ag member add grp-123 usr-123 usr-456
 memorylake ag member remove grp-123 usr-456
 memorylake ag get grp-123 2> etag.txt
 memorylake ag permissions set grp-123 --permission memorylake:project:project:read --reason "Atlas reviewers read projects" --if-match "$(cat etag.txt)"
-memorylake ag scope get grp-123 > group-scope.json 2> scope-etag.txt
-memorylake ag scope set grp-123 --scopes-file group-scope.json --reason "Atlas projects only" --if-match "$(cat scope-etag.txt)"
+memorylake access set-level project proj-123 --group grp-123 --level read --reason "Atlas reviewers read the project"
 ```
 
 - The base (a role or another group) is fixed at creation. `--base-role
   tenant_admin` makes every member of the group an admin in effect; call that
   out before creating one.
-- `ag get` prints the ETag for `permissions set`; `ag scope get` prints the
-  one for `scope set`. They are different values.
+- `ag get` prints the ETag for `permissions set`.
 - `ag member add` takes up to 200 principal ids and is all or nothing.
 - `ag permissions set` replaces the group's own list (`--none` clears it);
   the base is unaffected.

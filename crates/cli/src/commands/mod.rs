@@ -36,6 +36,7 @@ pub mod usage;
 pub mod workspace;
 
 use anyhow::{Context, Result, bail};
+use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use memorylake_core::Error as CoreError;
 use memorylake_core::api::workspaces::get_workspace;
 use memorylake_core::{Client, Paths, ResolveOverrides, resolve, resolve_profile_workspace};
@@ -208,6 +209,24 @@ pub fn parse_etag(raw: &str) -> std::result::Result<String, String> {
         return Err("must not be empty".to_string());
     }
     Ok(tags.join(", "))
+}
+
+/// A flag taking one of `values`, or an older name the API has since renamed
+/// (`(old, value)`), which is sent as its current value.
+pub fn canonical_values(
+    values: &'static [&'static str],
+    renamed: &'static [(&'static str, &'static str)],
+) -> impl TypedValueParser<Value = String> {
+    PossibleValuesParser::new(values.iter().map(|value| {
+        let old = renamed.iter().filter(|(_, new)| new == value);
+        PossibleValue::new(*value).aliases(old.map(|(old, _)| *old))
+    }))
+    .map(|given| {
+        renamed
+            .iter()
+            .find(|(old, _)| *old == given)
+            .map_or(given, |(_, new)| new.to_string())
+    })
 }
 
 /// Accept a non-blank flag or argument value, trimmed.

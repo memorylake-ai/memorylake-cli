@@ -1,9 +1,8 @@
 //! Access scopes: per resource type, every instance or only listed ones.
 //!
-//! Members, roles, and access groups all carry one. A member's or role's
-//! scope LIMITS what their role grants; an access group's only ever ADDS
-//! instances. The wire shape is the same, so one set of types serves all
-//! three.
+//! Members and access groups carry one. A member's or primary group's (a
+//! role's) scope LIMITS what the role grants. The wire shape is the same, so
+//! one set of types serves both.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -43,20 +42,8 @@ pub struct MemberAccessScope {
     pub extra: Map<String, Value>,
 }
 
-/// A role's access scope, applied to everyone holding the role.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RoleAccessScope {
-    /// The role.
-    pub role_key: String,
-    /// One entry per scopable resource type.
-    #[serde(default)]
-    pub scopes: Vec<AccessScopeEntry>,
-    /// Fields the CLI does not model yet.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// The instances an access group gives its members access to.
+/// An access group's scope. A primary group's (a role's) limits everyone in
+/// it; other groups no longer carry instances here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccessGroupScope {
     /// The group.

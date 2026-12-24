@@ -20,8 +20,8 @@ memories are attributed to; never pass one where the other is asked for.
 | --- | --- | --- | --- |
 | **Role** | which actions | grants | `role`, `perm rule` |
 | **Access scope** | which instances, per resource type | **only narrows**; never more than the role | `member scope`, `role scope` |
-| **Access group** | extra actions and extra instances | **only adds** | `ag` |
-| **Permission level** | `read` / `write` / `manage` on one instance, per member | **only adds**; never lowers what the role gives | `access set-level` |
+| **Access group** | extra actions for its members | **only adds** | `ag` |
+| **Permission level** | `read` / `write` / `manage` on one instance, for a member or an access group | **only adds**; never lowers what the role gives | `access set-level` |
 
 A member can do something when a role or group grants the action and the
 instance is within reach. Details:
@@ -69,7 +69,7 @@ Then propose the smallest change that fixes it.
    (`team get`), and what it unlocks, then wait for an explicit yes. Access
    changes take effect at once.
 2. **Show the blast radius.** A change to a role (`perm rule`, `role scope`)
-   or a group (`ag permissions`, `ag scope`) reaches everyone holding it.
+   or a group (`ag permissions`, `access set-level --group`) reaches everyone holding it.
    List them first (`member list --role <key>`, `ag member list <id>`) and
    say how many people are affected.
 3. **Watch for changes to yourself.** If the target is the member this API
@@ -78,7 +78,7 @@ Then propose the smallest change that fixes it.
    own level is allowed, so nothing stops this; say so before asking.
 4. **Least privilege.** Grant the narrowest action on the fewest instances
    that does the job. Prefer read over write, one project over all projects.
-5. **Prefer groups for several people.** A grant to an access group is one
+5. **Prefer groups for several people.** A level for an access group is one
    change to review and one to undo; per-member grants drift.
 6. **Every write needs `--reason`.** It goes into the audit log. Write what
    was asked and by whom, for example `"Alice needs to review Atlas docs, per
