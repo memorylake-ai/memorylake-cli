@@ -6,7 +6,7 @@
 //! anything the test did not create.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
@@ -330,5 +330,144 @@ fn xattrs_are_created_merged_listed_and_deleted() {
     );
 
     drop(folder);
+    let _ = fs::remove_dir_all(&home);
+}
+
+/// Write `content` to `name` in a scratch directory; the caller removes the
+/// directory.
+fn scratch_content(tag: &str, name: &str, content: &str) -> (PathBuf, PathBuf) {
+    let dir = std::env::temp_dir().join(unique_name(tag));
+    fs::create_dir_all(&dir).expect("create scratch dir");
+    let path = dir.join(name);
+    fs::write(&path, content).expect("write scratch content");
+    (dir, path)
+}
+
+/// `library versions` of `item_id` as (version, size, name), newest first.
+fn versions_of(home: &Path, item_id: &str) -> Vec<(String, Option<u64>, Option<String>)> {
+    let args = ["library", "versions", item_id];
+    let listing = json(&assert_success(&run(home, &args), &args));
+    listing["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("versions has items: {listing}"))
+        .iter()
+        .map(|item| {
+            (
+                field(item, "version").to_string(),
+                item["size"].as_u64(),
+                item["name"].as_str().map(str::to_string),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn overwrite_adds_a_version_only_when_the_content_changes() {
+    const FIRST: &str = "first content\n";
+    const SECOND: &str = "second content, which is longer\n";
+
+    let api_key = require_api_key();
+    let home = temp_home();
+    login(&home, &api_key);
+    let folder = FolderCleanup {
+        home: &home,
+        item_id: make_scratch_folder(&home, "cli-lib-versions"),
+    };
+
+    let (first_dir, first) = scratch_content("cli-lib-versions", "notes.txt", FIRST);
+    let (second_dir, second) = scratch_content("cli-lib-versions", "local.txt", SECOND);
+    let args = [
+        "library",
+        "upload",
+        first.to_str().expect("utf-8 scratch path"),
+        "--parent",
+        folder.item_id.as_str(),
+    ];
+    let file = field(&json(&assert_success(&run(&home, &args), &args)), "item_id").to_string();
+
+    let original = versions_of(&home, &file);
+    assert_eq!(
+        original.len(),
+        1,
+        "a new file has one version: {original:?}"
+    );
+    let old_version = original[0].0.clone();
+    assert_eq!(original[0].1, Some(FIRST.len() as u64));
+
+    // New bytes and a new name in one step: same file, a new version.
+    let args = [
+        "library",
+        "overwrite",
+        file.as_str(),
+        second.to_str().expect("utf-8 scratch path"),
+        "--name",
+        "renamed.txt",
+    ];
+    let overwritten = json(&assert_success(&run(&home, &args), &args));
+    assert_eq!(field(&overwritten, "item_id"), file);
+    assert_eq!(field(&overwritten, "name"), "renamed.txt");
+    let new_version = field(&overwritten, "version").to_string();
+    assert_ne!(new_version, old_version);
+
+    // Newest first, each with the size and the name it was written with.
+    let both = vec![
+        (
+            new_version.clone(),
+            Some(SECOND.len() as u64),
+            Some("renamed.txt".to_string()),
+        ),
+        (
+            old_version.clone(),
+            Some(FIRST.len() as u64),
+            Some("notes.txt".to_string()),
+        ),
+    ];
+    assert_eq!(versions_of(&home, &file), both);
+
+    let args = ["library", "get", file.as_str()];
+    let item = json(&assert_success(&run(&home, &args), &args));
+    assert_eq!(field(&item, "name"), "renamed.txt");
+    assert_eq!(item["size"].as_u64(), Some(SECOND.len() as u64));
+
+    // The same bytes again add nothing. Without `--name` the file keeps its
+    // own name rather than taking the local file's.
+    let args = [
+        "library",
+        "overwrite",
+        file.as_str(),
+        second.to_str().expect("utf-8 scratch path"),
+    ];
+    let repeated = json(&assert_success(&run(&home, &args), &args));
+    assert_eq!(field(&repeated, "version"), new_version);
+    assert_eq!(field(&repeated, "name"), "renamed.txt");
+    assert_eq!(versions_of(&home, &file), both);
+
+    // One version per page: the token leads to the older one.
+    let args = ["library", "versions", file.as_str(), "--page-size", "1"];
+    let page = json(&assert_success(&run(&home, &args), &args));
+    assert_eq!(page["items"].as_array().map(Vec::len), Some(1), "{page}");
+    assert_eq!(field(&page["items"][0], "version"), new_version);
+    let args = [
+        "library",
+        "versions",
+        file.as_str(),
+        "--page-size",
+        "1",
+        "--continuation-token",
+        field(&page, "continuation_token"),
+    ];
+    let page = json(&assert_success(&run(&home, &args), &args));
+    assert_eq!(field(&page["items"][0], "version"), old_version);
+
+    let args = ["library", "versions", folder.item_id.as_str()];
+    let err = assert_failure(&run(&home, &args), &args);
+    assert!(
+        err.contains("INVALID_ARGUMENT"),
+        "a folder has no versions: {err}"
+    );
+
+    drop(folder);
+    let _ = fs::remove_dir_all(&first_dir);
+    let _ = fs::remove_dir_all(&second_dir);
     let _ = fs::remove_dir_all(&home);
 }
