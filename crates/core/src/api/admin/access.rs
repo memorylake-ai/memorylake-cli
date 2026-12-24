@@ -390,6 +390,24 @@ mod tests {
     }
 
     #[test]
+    fn every_kind_has_its_full_name_on_the_platform_api() {
+        for (kind, name) in [
+            (ResourceKind::Workspace, "workspace"),
+            (ResourceKind::Project, "project"),
+            (ResourceKind::Actor, "actor"),
+            (ResourceKind::Agent, "agent"),
+            (ResourceKind::Boundary, "boundary"),
+            (ResourceKind::DbConnection, "dbconn"),
+            (ResourceKind::DbDatasource, "db_datasource"),
+            (ResourceKind::Skill, "skill"),
+            (ResourceKind::WorkspaceActor, "workspace_actor"),
+            (ResourceKind::WorkspaceAgent, "workspace_agent"),
+        ] {
+            assert_eq!(kind.type_name(), format!("memorylake:{name}"));
+        }
+    }
+
+    #[test]
     fn only_projects_send_their_workspace() {
         assert_eq!(
             at(ResourceKind::Project, "p", Some("ws")).workspace_hint(),
