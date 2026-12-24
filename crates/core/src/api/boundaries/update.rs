@@ -23,6 +23,10 @@ pub struct UpdateBoundaryRequest {
     /// Replacement project list. Replaces, never merges; empty clears.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project_ids: Option<Vec<String>>,
+    /// Replacement read-only project list. Replaces, never merges; empty
+    /// clears. A project may not also be a read-write project.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read_only_project_ids: Option<Vec<String>>,
     /// Replacement human actor; empty string clears.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub human_actor_id: Option<String>,
@@ -66,13 +70,14 @@ mod tests {
         let body = serde_json::to_value(UpdateBoundaryRequest {
             name: None,
             project_ids: Some(Vec::new()),
+            read_only_project_ids: Some(Vec::new()),
             human_actor_id: Some(String::new()),
             agent_id: Some(String::new()),
         })
         .unwrap();
         assert_eq!(
             body,
-            serde_json::json!({"project_ids": [], "human_actor_id": "", "agent_id": ""})
+            serde_json::json!({"project_ids": [], "read_only_project_ids": [], "human_actor_id": "", "agent_id": ""})
         );
     }
 

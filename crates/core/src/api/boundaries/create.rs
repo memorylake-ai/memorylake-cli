@@ -19,9 +19,14 @@ pub struct CreateBoundaryRequest {
     /// otherwise).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom_id: Option<String>,
-    /// Projects to scope. Each must exist in the workspace.
+    /// Read-write projects: memories are searched in these and written to
+    /// them. Each must exist in the workspace.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project_ids: Option<Vec<String>>,
+    /// Read-only projects: searched but never written to. A project may not
+    /// also be in `project_ids`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read_only_project_ids: Option<Vec<String>>,
     /// Human actor to scope. Must be bound to the workspace.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub human_actor_id: Option<String>,
@@ -60,6 +65,7 @@ mod tests {
             workspace_id: "ws-1".into(),
             custom_id: Some("c-1".into()),
             project_ids: Some(vec!["proj-1".into(), "proj-2".into()]),
+            read_only_project_ids: Some(vec!["proj-3".into()]),
             human_actor_id: Some("actor-1".into()),
             agent_id: Some("agent-1".into()),
         })
@@ -71,6 +77,7 @@ mod tests {
                 "workspace_id": "ws-1",
                 "custom_id": "c-1",
                 "project_ids": ["proj-1", "proj-2"],
+                "read_only_project_ids": ["proj-3"],
                 "human_actor_id": "actor-1",
                 "agent_id": "agent-1"
             })

@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use clap::{Subcommand, ValueEnum};
 use memorylake_core::api::library::{
-    AccessSubject, CreateFolderRequest, ListChildrenParams, MAX_BATCH_DELETE_ITEMS,
-    NameConflictStrategy, ROOT_ALIAS, SubjectType, UploadFileRequest, create_folder,
-    delete_item_with, delete_items_with, delete_xattrs, get_item, get_item_access,
-    grant_item_access, list_children, revoke_item_access, set_item_inherit, set_xattrs,
-    upload_file,
+    AccessSubject, CreateFolderRequest, ListChildrenParams, ListVersionsParams,
+    MAX_BATCH_DELETE_ITEMS, NameConflictStrategy, ROOT_ALIAS, SubjectType, UploadFileRequest,
+    create_folder, delete_item_with, delete_items_with, delete_xattrs, get_item, get_item_access,
+    grant_item_access, list_children, list_item_versions, overwrite_file, revoke_item_access,
+    set_item_inherit, set_xattrs, upload_file,
 };
 use memorylake_core::{Client, Paths, ResolveOverrides, resolve};
 
@@ -75,6 +75,34 @@ pub enum LibraryCommand {
         /// JSON object of strings, e.g. '{"team":"core"}'.
         #[arg(long, value_name = "JSON", value_parser = parse_xattrs_to_set)]
         xattrs: Option<BTreeMap<String, String>>,
+    },
+    /// List a file's versions, newest first.
+    ///
+    /// Only files have versions, and only some storages keep them. Give a
+    /// version exactly as listed to `project document import --at`.
+    Versions {
+        /// File item id.
+        item_id: String,
+        /// Number of items per page (the API accepts 1–50).
+        #[arg(long)]
+        page_size: Option<u32>,
+        /// Continuation token from a previous response.
+        #[arg(long)]
+        continuation_token: Option<String>,
+    },
+    /// Replace a file's content with a local file.
+    ///
+    /// The file keeps its id. When the bytes differ it gets a new version;
+    /// when they are the same nothing is added. Documents that follow the
+    /// file are processed again; documents kept at a version stay as they are.
+    Overwrite {
+        /// File item id.
+        item_id: String,
+        /// Local file holding the new content.
+        file: PathBuf,
+        /// Rename the file to this in the same step.
+        #[arg(long, value_parser = super::parse_non_blank)]
+        name: Option<String>,
     },
     /// Set or remove extended attributes on a file or folder.
     Xattr {
@@ -347,6 +375,31 @@ pub fn run(
                 },
             )
             .context("upload file to library")?;
+            println!("{}", serde_json::to_string_pretty(&data)?);
+        }
+        LibraryCommand::Versions {
+            item_id,
+            page_size,
+            continuation_token,
+        } => {
+            let data = list_item_versions(
+                &client,
+                &item_id,
+                &ListVersionsParams {
+                    page_size,
+                    continuation_token,
+                },
+            )
+            .with_context(|| format!("list versions of `{item_id}`"))?;
+            println!("{}", serde_json::to_string_pretty(&data)?);
+        }
+        LibraryCommand::Overwrite {
+            item_id,
+            file,
+            name,
+        } => {
+            let data = overwrite_file(&client, &item_id, &file, name.as_deref())
+                .with_context(|| format!("overwrite the content of `{item_id}`"))?;
             println!("{}", serde_json::to_string_pretty(&data)?);
         }
         LibraryCommand::Xattr {

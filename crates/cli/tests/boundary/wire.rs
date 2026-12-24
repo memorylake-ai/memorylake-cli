@@ -167,3 +167,52 @@ fn delete_prints_a_confirmation() {
     );
     assert!(stdout.contains("Deleted boundary `bnd-1`"), "{stdout}");
 }
+
+#[test]
+fn read_only_projects_are_sent_apart_from_the_read_write_ones() {
+    let args = [
+        "boundary",
+        "create",
+        "--workspace",
+        "ws-2",
+        "--name",
+        "scope",
+        "--projects",
+        "proj-1",
+        "--read-only-projects",
+        "proj-2, proj-3",
+    ];
+    let (request, output) = exchange(BOUNDARY, &args);
+    assert_success(&output, &args);
+    assert_eq!(
+        body_json(&request),
+        serde_json::json!({
+            "name": "scope",
+            "workspace_id": "ws-2",
+            "project_ids": ["proj-1"],
+            "read_only_project_ids": ["proj-2", "proj-3"]
+        })
+    );
+
+    let args = [
+        "boundary",
+        "update",
+        "bnd-1",
+        "--read-only-projects",
+        "proj-4",
+    ];
+    let (request, output) = exchange(BOUNDARY, &args);
+    assert_success(&output, &args);
+    assert_eq!(
+        body_json(&request),
+        serde_json::json!({"read_only_project_ids": ["proj-4"]})
+    );
+
+    let args = ["boundary", "update", "bnd-1", "--clear-read-only-projects"];
+    let (request, output) = exchange(BOUNDARY, &args);
+    assert_success(&output, &args);
+    assert_eq!(
+        body_json(&request),
+        serde_json::json!({"read_only_project_ids": []})
+    );
+}

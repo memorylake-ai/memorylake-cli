@@ -29,6 +29,7 @@ use crate::client::Client;
 use crate::error::{Error, Result};
 
 use super::create::{CreateFileRequest, PartETag, create_file};
+use super::overwrite::{OverwrittenItem, overwrite_item_content};
 use super::paths::upload_path;
 use super::types::{CreatedItem, NameConflictStrategy};
 
@@ -99,7 +100,49 @@ pub struct UploadFileRequest {
 /// The returned [`CreatedItem::name`] is authoritative: under the default
 /// `rename` strategy the server may have appended a `_N` suffix.
 pub fn upload_file(client: &Client, request: &UploadFileRequest) -> Result<CreatedItem> {
-    let source = request.source.as_path();
+    let uploaded = upload_parts(client, &request.source)?;
+    create_file(
+        client,
+        &CreateFileRequest {
+            parent_item_id: request.parent_item_id.clone(),
+            name: request.name.clone(),
+            upload_id: uploaded.upload_id,
+            part_etags: uploaded.part_etags,
+            name_conflict_strategy: request.name_conflict_strategy,
+            x_attrs: request.x_attrs.clone(),
+        },
+    )
+}
+
+/// Replace the content of an existing file with a local file.
+///
+/// Uploads like [`upload_file`], then overwrites instead of creating. The file
+/// keeps its id; when the bytes differ it gets a new version. `name` renames
+/// it in the same step.
+pub fn overwrite_file(
+    client: &Client,
+    item_id: &str,
+    source: &Path,
+    name: Option<&str>,
+) -> Result<OverwrittenItem> {
+    let uploaded = upload_parts(client, source)?;
+    overwrite_item_content(
+        client,
+        item_id,
+        &uploaded.upload_id,
+        &uploaded.part_etags,
+        name,
+    )
+}
+
+/// Bytes that have been stored and are ready to be finalized.
+struct Uploaded {
+    upload_id: String,
+    part_etags: Vec<PartETag>,
+}
+
+/// Stages 1 and 2 of the protocol: open a session and send every part.
+fn upload_parts(client: &Client, source: &Path) -> Result<Uploaded> {
     let file_size = file_len(source)?;
     if file_size == 0 {
         return Err(Error::EmptyUpload {
@@ -140,20 +183,12 @@ pub fn upload_file(client: &Client, request: &UploadFileRequest) -> Result<Creat
         });
     }
 
-    create_file(
-        client,
-        &CreateFileRequest {
-            parent_item_id: request.parent_item_id.clone(),
-            name: request.name.clone(),
-            upload_id: session.upload_id,
-            part_etags,
-            name_conflict_strategy: request.name_conflict_strategy,
-            x_attrs: request.x_attrs.clone(),
-        },
-    )
+    Ok(Uploaded {
+        upload_id: session.upload_id,
+        part_etags,
+    })
 }
 
-/// Send one part, retrying only failures that a further attempt could fix.
 fn upload_part(
     client: &Client,
     source: &Path,

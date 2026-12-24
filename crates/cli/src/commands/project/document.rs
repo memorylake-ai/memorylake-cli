@@ -20,10 +20,11 @@ use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use memorylake_core::api::documents::{
     DOCUMENT_STATUS_ERROR, DeleteDocumentsRequest, Document, DocumentInspection, DocumentList,
-    INSPECT_MAX_DOCUMENTS, ImportDocumentsRequest, ImportOutcome, InspectDocumentsRequest,
-    ListDocumentsParams, ListGraphChildrenParams, delete_documents, download_document,
-    get_document, get_document_graph, get_graph_node, get_graph_schema, import_documents,
-    inspect_documents, is_terminal_status, list_documents, list_graph_children, reload_document,
+    DriveItemSelection, INSPECT_MAX_DOCUMENTS, ImportDocumentsRequest, ImportOutcome,
+    InspectDocumentsRequest, ListDocumentsParams, ListGraphChildrenParams, delete_documents,
+    download_document, get_document, get_document_graph, get_graph_node, get_graph_schema,
+    import_documents, inspect_documents, is_terminal_status, list_documents, list_graph_children,
+    reload_document,
 };
 use memorylake_core::api::library::{Item, ItemList, ListChildrenParams, get_item, list_children};
 use memorylake_core::{Client, Paths};
@@ -63,8 +64,13 @@ pub enum DocumentCommand {
         #[arg(long)]
         project: String,
         /// Library item ids. Folder ids require `--recursive`.
-        #[arg(required = true, value_name = "ITEM_ID")]
+        #[arg(required_unless_present = "at", value_name = "ITEM_ID")]
         item_ids: Vec<String>,
+        /// Import a file at one of its versions, as `ITEM_ID=VERSION`, and
+        /// keep the document at it. Repeatable. Take the version exactly as
+        /// `library versions` lists it. Only files, not folders or aliases.
+        #[arg(long, value_name = "ITEM_ID=VERSION", value_parser = parse_versioned_item)]
+        at: Vec<VersionedItem>,
         /// Expand folder ids into every file in their subtree.
         #[arg(long)]
         recursive: bool,
@@ -403,6 +409,7 @@ pub fn run(client: &Client, paths: &Paths, profile: &str, command: DocumentComma
             workspace,
             project,
             item_ids,
+            at,
             recursive,
             max_files,
             wait,
@@ -414,6 +421,7 @@ pub fn run(client: &Client, paths: &Paths, profile: &str, command: DocumentComma
                 &workspace,
                 &project,
                 &item_ids,
+                &at,
                 ImportOptions {
                     recursive,
                     max_files,
@@ -676,6 +684,46 @@ fn uninspected_ids(requested: &[String], inspection: &DocumentInspection) -> Vec
         .collect()
 }
 
+/// A file to import at one version, from `--at ITEM_ID=VERSION`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionedItem {
+    pub id: String,
+    pub version: String,
+}
+
+/// Split `ITEM_ID=VERSION` at the last `=`, so an id that holds one still
+/// parses; versions are opaque and are kept exactly as written.
+fn parse_versioned_item(raw: &str) -> std::result::Result<VersionedItem, String> {
+    let (id, version) = raw
+        .rsplit_once('=')
+        .ok_or_else(|| "expected ITEM_ID=VERSION".to_string())?;
+    let id = id.trim();
+    if id.is_empty() || version.is_empty() {
+        return Err("expected ITEM_ID=VERSION, both non-empty".to_string());
+    }
+    Ok(VersionedItem {
+        id: id.to_string(),
+        version: version.to_string(),
+    })
+}
+
+/// An id asked for in two states: at two versions, or with and without one.
+fn versioned_clash<'a>(item_ids: &'a [String], at: &'a [VersionedItem]) -> Option<&'a str> {
+    let mut states: BTreeMap<&str, Option<&str>> = BTreeMap::new();
+    for id in item_ids {
+        if matches!(states.insert(id.as_str(), None), Some(Some(_))) {
+            return Some(id);
+        }
+    }
+    for item in at {
+        match states.insert(item.id.as_str(), Some(item.version.as_str())) {
+            Some(previous) if previous != Some(item.version.as_str()) => return Some(&item.id),
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Everything `import` needs beyond the ids themselves.
 struct ImportOptions {
     recursive: bool,
@@ -689,15 +737,35 @@ fn run_import(
     workspace: &str,
     project: &str,
     item_ids: &[String],
+    at: &[VersionedItem],
     options: ImportOptions,
 ) -> Result<()> {
+    // The server refuses one id asked for in two states; say so before any
+    // lookup, and without sending anything.
+    if let Some(clash) = versioned_clash(item_ids, at) {
+        bail!(
+            "`{clash}` is given more than once with different versions (or with and without \
+             one); a project holds one document per file. Nothing was imported."
+        );
+    }
     let library = ApiLibrary { client };
-    let targets = resolve_import_targets(&library, item_ids, options.recursive, options.max_files)?;
-    if targets.len() != item_ids.len() {
+    let targets = if item_ids.is_empty() {
+        Vec::new()
+    } else {
+        resolve_import_targets(&library, item_ids, options.recursive, options.max_files)?
+    };
+    if targets.len() + at.len() > options.max_files {
+        bail!(
+            "{} file(s) to import exceeds --max-files {}. Nothing was imported.",
+            targets.len() + at.len(),
+            options.max_files
+        );
+    }
+    if targets.len() + at.len() != item_ids.len() {
         eprintln!(
             "Importing {} file(s) resolved from {} argument(s)",
-            targets.len(),
-            item_ids.len()
+            targets.len() + at.len(),
+            item_ids.len() + at.len()
         );
     }
 
@@ -707,6 +775,13 @@ fn run_import(
         project,
         &ImportDocumentsRequest {
             drive_item_ids: targets,
+            drive_items: at
+                .iter()
+                .map(|item| DriveItemSelection {
+                    id: item.id.clone(),
+                    version: item.version.clone(),
+                })
+                .collect(),
         },
     )
     .with_context(|| format!("import documents into project `{project}`"))?;
@@ -1619,6 +1694,7 @@ mod tests {
                 result: "success".to_string(),
                 drive_item_id: Some("sc-a:inode-1".to_string()),
                 document_id: Some("doc-1".to_string()),
+                ..Default::default()
             }],
             details_truncated: truncated,
             quota_exceeded: false,
@@ -1742,6 +1818,7 @@ mod tests {
             result: "success".to_string(),
             drive_item_id: Some("sc-a:inode-2".to_string()),
             document_id: Some("doc-2".to_string()),
+            ..Default::default()
         });
         let poller = FakePoller::new(&[("doc-1", &["okay"]), ("doc-2", &["running"])]);
         let waited =
@@ -1801,5 +1878,38 @@ mod tests {
             4,
             "partial failure, truncation, error, and timeout are separate problems: {failures:?}"
         );
+    }
+
+    #[test]
+    fn at_flag_splits_on_the_last_equals_and_keeps_the_version_verbatim() {
+        let item = parse_versioned_item("sc-a:inode-1=3").unwrap();
+        assert_eq!(
+            (item.id.as_str(), item.version.as_str()),
+            ("sc-a:inode-1", "3")
+        );
+        let item = parse_versioned_item("id=with=eq=rev=1").unwrap();
+        assert_eq!(
+            (item.id.as_str(), item.version.as_str()),
+            ("id=with=eq=rev", "1")
+        );
+        assert!(parse_versioned_item("no-version").is_err());
+        assert!(parse_versioned_item("=2").is_err());
+        assert!(parse_versioned_item("id=").is_err());
+    }
+
+    #[test]
+    fn an_id_in_two_states_is_a_clash() {
+        let at = |id: &str, version: &str| VersionedItem {
+            id: id.to_string(),
+            version: version.to_string(),
+        };
+        let ids = vec!["a".to_string()];
+        assert_eq!(versioned_clash(&ids, &[at("a", "1")]), Some("a"));
+        assert_eq!(
+            versioned_clash(&[], &[at("a", "1"), at("a", "2")]),
+            Some("a")
+        );
+        assert_eq!(versioned_clash(&[], &[at("a", "1"), at("a", "1")]), None);
+        assert_eq!(versioned_clash(&ids, &[at("b", "1")]), None);
     }
 }
