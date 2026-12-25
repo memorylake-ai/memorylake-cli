@@ -607,6 +607,7 @@ memorylake agent card <agent-id> [--workspace <id>]
 memorylake agent send <agent-id> --text "..." [--text "..."] \
   [--context CTX] [--task TASK] [--stream | --no-wait] [--raw] \
   [--actor ID] [--project ID] [--read-only-project ID]... [--skip-memory] \
+  [--capability web_search|web_fetch|pii|vega|citations]... \
   [--metadata-json '{"overrides":{...}}'] [--workspace <id>]
 memorylake agent send <agent-id> --message-json '[{"text":"..."},{"url":"...","mediaType":"image/png"}]'
 memorylake agent send <agent-id> --message-file parts.json
@@ -630,8 +631,10 @@ task run-…  context 5fdb…  state TASK_STATE_COMPLETED
 ```
 
 Pass `--context` to keep talking in the same thread. A task that ends in
-`TASK_STATE_INPUT_REQUIRED` needs more from you: reply with `--task <id>
---context <id>`. `--stream` prints the reply as it is produced; `--no-wait`
+`TASK_STATE_INPUT_REQUIRED` is waiting for your answer to a question, which the
+CLI prints in place of a reply (`Header: question [option | option]`): reply
+with `--task <id> --context <id>`, and the same `--actor` as before. `--task`
+without `--context` is refused, as the server would refuse it. `--stream` prints the reply as it is produced; `--no-wait`
 returns the task as soon as it exists; `--raw` prints the protocol response as
 JSON instead of the reply text.
 
@@ -641,9 +644,20 @@ like `--stream`, and replays the whole stream of a task that already finished.
 keep history or artifacts yet, so those come back empty even with
 `--history-length` and `--artifacts`.
 
+`--capability` turns a capability on for one message, with its default
+settings: `web_search`, `web_fetch`, `pii`, `vega` or `citations`. With
+`citations`, the sources behind the answer are listed after the reply under
+`Sources:`, numbered as the server numbers them; `--raw` has the full citation
+data. Charts come back as citations, so `vega` needs `citations` too. For
+settings such as `web_search`'s `open_datasets`, pass the whole
+`overrides.capabilitiesOverride` through `--metadata-json` instead.
+Capabilities can be turned on, not off.
+
 A task that ends `FAILED`, `CANCELED` or `REJECTED` exits non-zero. So does a
 stream that closes before its task settles; the error names the
-`agent task subscribe` command that picks it up again.
+`agent task get` command that checks the task and the `agent task subscribe`
+command that picks it up again. Closing a `--stream` cancels its task, so for a
+task that must survive a lost connection, send with `--no-wait` and subscribe.
 
 The `--actor`, `--project`, `--read-only-project` and `--skip-memory` flags set
 MemoryLake's extension of the request (`metadata.memorylake`): whose message it

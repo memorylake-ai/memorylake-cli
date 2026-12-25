@@ -45,7 +45,11 @@ pub struct SendArgs {
     #[arg(long, value_name = "CONTEXT_ID")]
     pub context: Option<String>,
     /// Reply to a task that stopped in `TASK_STATE_INPUT_REQUIRED`.
-    #[arg(long, value_name = "TASK_ID")]
+    ///
+    /// Needs the task's `--context` too, and the same `--actor` as the
+    /// message that started it: the server reads a `taskId` without its
+    /// `contextId` as a new conversation and rejects it.
+    #[arg(long, value_name = "TASK_ID", requires = "context")]
     pub task: Option<String>,
     /// Print the agent's reply as it is produced.
     #[arg(long, conflicts_with = "no_wait")]
@@ -76,9 +80,22 @@ pub struct SendArgs {
     /// `--project` or `--read-only-project` values.
     #[arg(long, value_name = "PROJECT_ID")]
     pub file_import_project: Option<String>,
-    /// Do not extract memories from this exchange.
+    /// Run without memory: no memories or project documents are searched and
+    /// nothing is remembered.
+    ///
+    /// Don't combine it with attached files or `document://` references: the
+    /// agent can't read them without a project, and the task fails.
     #[arg(long)]
     pub skip_memory: bool,
+    /// Turn a capability on for this message only. Repeatable.
+    ///
+    /// Sent as `overrides.capabilitiesOverride` with default settings; for
+    /// settings such as `web_search`'s `open_datasets`, pass the whole
+    /// override through `--metadata-json` instead. Capabilities can only be
+    /// turned on, not off. `vega` charts are returned as citations, so it
+    /// needs `citations` too.
+    #[arg(long = "capability", value_enum, value_name = "NAME")]
+    pub capabilities: Vec<CapabilityArg>,
     /// Extra `metadata.memorylake` keys as a JSON object (e.g. `overrides`).
     ///
     /// Merged under the flags above; a key set both ways is rejected.
@@ -149,7 +166,7 @@ pub enum TaskCommand {
         #[arg(long)]
         workspace: Option<String>,
     },
-    /// Cancel a running task.
+    /// Cancel a task that is running or waiting for your reply.
     Cancel {
         /// Agent that owns the task.
         agent_id: String,
@@ -200,6 +217,39 @@ pub enum TaskCommand {
         #[arg(long)]
         workspace: Option<String>,
     },
+}
+
+/// A capability `--capability` turns on, spelled as the server names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum CapabilityArg {
+    /// Search the web.
+    #[value(name = "web_search")]
+    WebSearch,
+    /// Read a web page by URL.
+    #[value(name = "web_fetch")]
+    WebFetch,
+    /// Mask personal information before it reaches the model.
+    #[value(name = "pii")]
+    Pii,
+    /// Draw charts (returned as citations, so it needs `citations`).
+    #[value(name = "vega")]
+    Vega,
+    /// Name the sources behind the answer.
+    #[value(name = "citations")]
+    Citations,
+}
+
+impl CapabilityArg {
+    /// Key under `capabilitiesOverride`.
+    fn wire_name(self) -> &'static str {
+        match self {
+            Self::WebSearch => "web_search",
+            Self::WebFetch => "web_fetch",
+            Self::Pii => "pii",
+            Self::Vega => "vega",
+            Self::Citations => "citations",
+        }
+    }
 }
 
 /// `--rating` as spelled on the command line.
@@ -294,7 +344,7 @@ pub fn run_task(client: &Client, workspace: &str, command: TaskCommand) -> Resul
                 let context = match settled_state_name(&err.to_string()) {
                     Some(state) => format!(
                         "cancel task `{task_id}` of agent `{agent_id}` (its state is `{state}`; \
-                         only a task still running can be cancelled)"
+                         only a task still running or waiting for a reply can be cancelled)"
                     ),
                     None => format!("cancel task `{task_id}` of agent `{agent_id}`"),
                 };
@@ -404,6 +454,7 @@ pub fn build_request(args: &SendArgs) -> Result<SendMessageRequest> {
              (read and write), --read-only-project <PROJECT_ID>, or --skip-memory"
         );
     }
+    apply_capabilities(&mut memorylake.extra, &args.capabilities)?;
 
     Ok(SendMessageRequest {
         message: Message {
@@ -534,19 +585,228 @@ fn parse_extra_metadata(json: &str, flags: &MemorylakeExtension) -> Result<Map<S
     Ok(extra)
 }
 
+/// Put `--capability` values under `overrides.capabilitiesOverride`.
+///
+/// Each capability is sent with its default settings, `{}`. An
+/// `overrides` object from `--metadata-json` is kept and extended, but one
+/// that already carries `capabilitiesOverride` is refused rather than merged
+/// field by field: the server replaces a capability's whole configuration
+/// anyway, so a half-merged object would only mislead.
+fn apply_capabilities(
+    extra: &mut Map<String, Value>,
+    capabilities: &[CapabilityArg],
+) -> Result<()> {
+    if capabilities.is_empty() {
+        return Ok(());
+    }
+    if capabilities.contains(&CapabilityArg::Vega)
+        && !capabilities.contains(&CapabilityArg::Citations)
+    {
+        bail!(
+            "--capability vega needs --capability citations too: charts are returned as \
+             citations, so without it you don't receive them"
+        );
+    }
+    let overrides = extra
+        .entry("overrides")
+        .or_insert_with(|| Value::Object(Map::new()));
+    let Value::Object(overrides) = overrides else {
+        bail!("`overrides` in --metadata-json must be a JSON object to combine with --capability");
+    };
+    if overrides.contains_key("capabilitiesOverride") {
+        bail!(
+            "capabilities are set both by --capability and by `overrides.capabilitiesOverride` \
+             in --metadata-json; pass only one"
+        );
+    }
+    let enabled: Map<String, Value> = capabilities
+        .iter()
+        .map(|capability| {
+            (
+                capability.wire_name().to_string(),
+                Value::Object(Map::new()),
+            )
+        })
+        .collect();
+    overrides.insert("capabilitiesOverride".into(), Value::Object(enabled));
+    Ok(())
+}
+
 /// Print a blocking `send` response: the reply text, then where to continue.
+///
+/// A task waiting for input carries its question in an `ask_user_question`
+/// tool call in `history`, not in its status, so the question is printed in
+/// place of a reply. Citations, when the agent gave any, follow the reply.
 fn print_reply(response: &Value) -> Result<()> {
     let task = response.get("task").unwrap_or(response);
     let text = reply_text(task);
+    let history_parts = history_parts(task);
+    let questions = if task_state(task) == Some(TASK_STATE_INPUT_REQUIRED) {
+        pending_questions(history_parts.iter().copied())
+    } else {
+        Vec::new()
+    };
+    let sources = citation_lines(history_parts.iter().copied());
 
-    if text.is_empty() {
+    if text.is_empty() && questions.is_empty() {
         // Nothing the CLI knows how to read as words; show everything rather
         // than nothing.
         print_json(response)?;
     } else {
-        println!("{text}");
+        if !text.is_empty() {
+            println!("{text}");
+        }
+        for question in &questions {
+            println!("{question}");
+        }
+        print_sources(&mut std::io::stdout().lock(), &sources)?;
     }
     print_continuation(task);
+    Ok(())
+}
+
+/// Every part of every message in a task's `history`, in order.
+fn history_parts(task: &Value) -> Vec<&Value> {
+    task.get("history")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|message| message.get("parts").and_then(Value::as_array))
+        .flatten()
+        .collect()
+}
+
+/// Whether `part` is a `data` part tagged with `metadata.adk_type == kind`.
+fn is_adk_part(part: &Value, kind: &str) -> bool {
+    part.pointer("/metadata/adk_type").and_then(Value::as_str) == Some(kind)
+}
+
+/// The questions of the last `ask_user_question` call among `parts`, one line
+/// each: `Header: question [option | option]`.
+///
+/// Only the last call counts: an earlier one has already been answered.
+fn pending_questions<'a>(parts: impl Iterator<Item = &'a Value>) -> Vec<String> {
+    let Some(call) = parts
+        .filter(|part| is_adk_part(part, "function_call"))
+        .filter_map(|part| part.get("data"))
+        .filter(|data| data.get("name").and_then(Value::as_str) == Some("ask_user_question"))
+        .last()
+    else {
+        return Vec::new();
+    };
+    call.pointer("/args/questions")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(format_question)
+        .collect()
+}
+
+fn format_question(question: &Value) -> Option<String> {
+    let text = question.get("question").and_then(Value::as_str)?;
+    let mut line = match question.get("header").and_then(Value::as_str) {
+        Some(header) if !header.is_empty() => format!("{header}: {text}"),
+        _ => text.to_string(),
+    };
+    let options: Vec<&str> = question
+        .get("options")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if !options.is_empty() {
+        line.push_str(&format!(" [{}]", options.join(" | ")));
+        if question.get("select").and_then(Value::as_str) == Some("multiple") {
+            line.push_str(" (pick any)");
+        }
+    }
+    Some(line)
+}
+
+/// One line per citation number among the `annotation` parts in `parts`,
+/// numbered as the server numbers them: `[1] Title <url>`.
+///
+/// A source cited for several phrases comes back once per phrase under the
+/// same number; it is listed once.
+fn citation_lines<'a>(parts: impl Iterator<Item = &'a Value>) -> Vec<String> {
+    let mut seen = Vec::new();
+    let mut lines = Vec::new();
+    let annotations = parts
+        .filter(|part| is_adk_part(part, "annotation"))
+        .filter_map(|part| part.pointer("/data/annotations").and_then(Value::as_array))
+        .flatten();
+    for annotation in annotations {
+        let id = match annotation.get("annotation_id") {
+            Some(Value::String(id)) => id.clone(),
+            Some(other) => other.to_string(),
+            None => continue,
+        };
+        if seen.contains(&id) {
+            continue;
+        }
+        let source = annotation
+            .get("data")
+            .map(describe_source)
+            .unwrap_or_default();
+        // Web page titles arrive as scraped, line breaks and all.
+        let source = source.split_whitespace().collect::<Vec<_>>().join(" ");
+        lines.push(format!("[{id}] {source}"));
+        seen.push(id);
+    }
+    lines
+}
+
+/// A citation's source in a few words, by its `data.type`.
+fn describe_source(data: &Value) -> String {
+    let field = |name: &str| {
+        data.get(name)
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+    };
+    match field("type") {
+        Some("url_citation") => match (field("title"), field("url")) {
+            (Some(title), Some(url)) => format!("{title} <{url}>"),
+            (title, url) => title.or(url).unwrap_or("web page").to_string(),
+        },
+        Some("chunk_citation") => {
+            let name = field("source_file_name").unwrap_or("document");
+            if field("source_file_mime_type") == Some("chunk/figure") {
+                format!("{name} (figure)")
+            } else {
+                name.to_string()
+            }
+        }
+        Some("file_citation") => field("name").unwrap_or("data table").to_string(),
+        Some("quote") => format!("memory: {}", shorten(field("content").unwrap_or(""), 80)),
+        Some("chart_citation") => format!(
+            "chart: {} (its specification is in the --raw output)",
+            field("name").unwrap_or("untitled")
+        ),
+        Some(other) => other.to_string(),
+        None => "source".to_string(),
+    }
+}
+
+/// `text` cut to at most `max` characters, marked with `…` when cut.
+fn shorten(text: &str, max: usize) -> String {
+    let text = text.trim();
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let kept: String = text.chars().take(max.saturating_sub(1)).collect();
+    format!("{}…", kept.trim_end())
+}
+
+/// Print the `Sources:` block after a reply, if there are any.
+fn print_sources(out: &mut impl Write, sources: &[String]) -> Result<()> {
+    if sources.is_empty() {
+        return Ok(());
+    }
+    writeln!(out, "\nSources:")?;
+    for line in sources {
+        writeln!(out, "{line}")?;
+    }
     Ok(())
 }
 
@@ -609,9 +869,13 @@ fn print_continuation(task: &Value) {
 /// streams nothing still shows its result and one that streams does not
 /// repeat itself.
 ///
+/// When the agent stops to ask a question, the question (an
+/// `ask_user_question` tool call earlier in the stream) is printed after the
+/// text; citations, when the agent gave any, are listed last.
+///
 /// The stream must end where the task settles. One that closes while the task
 /// is still working (a proxy cutting the connection, say) is an error naming
-/// how to re-attach, not a quiet success; a task that failed, was cancelled or
+/// how to check and re-attach, not a quiet success; a task that failed, was cancelled or
 /// was rejected also exits non-zero. A task waiting for input is a normal end.
 fn print_stream<I>(events: I, raw: bool, agent_id: &str) -> Result<()>
 where
@@ -626,6 +890,9 @@ where
     let mut state: Option<String> = None;
     let mut streamed_status_text = false;
     let mut artifact_text = String::new();
+    // Tool calls and citations, kept for the question and sources printed
+    // once the stream ends.
+    let mut data_parts: Vec<Value> = Vec::new();
 
     for event in events {
         let event = event.context("read agent reply stream")?;
@@ -654,6 +921,19 @@ where
             &mut artifact_text,
             event.pointer("/artifactUpdate/artifact/parts"),
         );
+        if let Some(parts) = event
+            .pointer("/statusUpdate/status/message/parts")
+            .and_then(Value::as_array)
+        {
+            data_parts.extend(
+                parts
+                    .iter()
+                    .filter(|part| {
+                        is_adk_part(part, "function_call") || is_adk_part(part, "annotation")
+                    })
+                    .cloned(),
+            );
+        }
     }
 
     if !raw {
@@ -662,6 +942,12 @@ where
         } else if !artifact_text.is_empty() {
             writeln!(out, "{artifact_text}")?;
         }
+        if state.as_deref() == Some(TASK_STATE_INPUT_REQUIRED) {
+            for question in pending_questions(data_parts.iter()) {
+                writeln!(out, "{question}")?;
+            }
+        }
+        print_sources(&mut out, &citation_lines(data_parts.iter()))?;
         if let Some(mut summary) = last_task {
             // The last event may be an artifact without a status; report the
             // last state the stream actually named.
@@ -683,7 +969,10 @@ where
             ensure_not_failed(Some(state), Some(&task))
         }
         last => bail!(
-            "the stream closed before task `{task}` settled (last state: {}); re-attach with `memorylake agent task subscribe {agent_id} {task}`",
+            "the stream closed before task `{task}` settled (last state: {}); check it with \
+             `memorylake agent task get {agent_id} {task}`: if it is still running or has \
+             completed, re-attach with `memorylake agent task subscribe {agent_id} {task}`; \
+             if it was canceled (closing a `--stream` cancels the task), send the message again",
             last.unwrap_or("unknown")
         ),
     }
@@ -763,9 +1052,102 @@ mod tests {
             read_only_projects: vec![],
             file_import_project: None,
             skip_memory: false,
+            capabilities: vec![],
             metadata_json: None,
             workspace: None,
         }
+    }
+
+    #[test]
+    fn capability_flags_land_under_overrides_and_keep_other_override_keys() {
+        let mut a = args("agt-1");
+        a.text = vec!["hi".into()];
+        a.skip_memory = true;
+        a.capabilities = vec![CapabilityArg::WebSearch, CapabilityArg::Citations];
+        a.metadata_json = Some(r#"{"overrides":{"maxTurns":2}}"#.into());
+        let body = serde_json::to_value(build_request(&a).unwrap()).unwrap();
+        assert_eq!(
+            body["metadata"]["memorylake"],
+            json!({
+                "skipMemory": true,
+                "overrides": {
+                    "maxTurns": 2,
+                    "capabilitiesOverride": {"web_search": {}, "citations": {}}
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn capability_flags_refuse_a_second_source_and_vega_alone() {
+        let mut a = args("agt-1");
+        a.text = vec!["hi".into()];
+        a.skip_memory = true;
+        a.capabilities = vec![CapabilityArg::Citations];
+        a.metadata_json = Some(r#"{"overrides":{"capabilitiesOverride":{"pii":{}}}}"#.into());
+        let err = build_request(&a).unwrap_err().to_string();
+        assert!(err.contains("pass only one"), "{err}");
+
+        a.metadata_json = Some(r#"{"overrides":[]}"#.into());
+        let err = build_request(&a).unwrap_err().to_string();
+        assert!(err.contains("JSON object"), "{err}");
+
+        a.metadata_json = None;
+        a.capabilities = vec![CapabilityArg::Vega];
+        let err = build_request(&a).unwrap_err().to_string();
+        assert!(err.contains("--capability citations"), "{err}");
+    }
+
+    #[test]
+    fn citations_are_listed_once_per_number_by_source_type() {
+        let parts = [
+            json!({"data": {"annotations": [
+                {"annotation_id": "1", "matcher": {"sentence": "a"}, "data": {"type": "url_citation", "title": "Blog\n      - Site", "url": "https://e.x"}},
+                {"annotation_id": "2", "data": {"type": "chunk_citation", "source_file_name": "h.pdf", "source_file_mime_type": "chunk/figure"}},
+                {"annotation_id": "1", "matcher": {"sentence": "b"}, "data": {"type": "url_citation", "title": "Blog", "url": "https://e.x"}}
+            ]}, "metadata": {"adk_type": "annotation"}}),
+            json!({"text": "not a citation"}),
+            json!({"data": {"annotations": [
+                {"annotation_id": "3", "data": {"type": "quote", "content": "x".repeat(100)}},
+                {"annotation_id": "4", "data": {"type": "chart_citation", "name": "Revenue"}},
+                {"annotation_id": "5", "data": {"type": "file_citation", "name": "sales.xlsx"}},
+                {"annotation_id": "6", "data": {"type": "future_citation"}}
+            ]}, "metadata": {"adk_type": "annotation"}}),
+        ];
+        let lines = citation_lines(parts.iter());
+        assert_eq!(lines.len(), 6, "{lines:?}");
+        assert_eq!(lines[0], "[1] Blog - Site <https://e.x>");
+        assert_eq!(lines[1], "[2] h.pdf (figure)");
+        assert!(lines[2].starts_with("[3] memory: x") && lines[2].ends_with('…'));
+        assert!(lines[3].starts_with("[4] chart: Revenue"));
+        assert_eq!(lines[4], "[5] sales.xlsx");
+        assert_eq!(lines[5], "[6] future_citation");
+    }
+
+    #[test]
+    fn only_the_last_ask_user_question_call_is_pending() {
+        let call = |q: Value| {
+            json!({"data": {"id": "c", "name": "ask_user_question", "args": {"questions": q}},
+                   "metadata": {"adk_type": "function_call"}})
+        };
+        let parts = [
+            call(json!([{"question": "Old?"}])),
+            json!({"data": {"name": "web_search", "args": {}}, "metadata": {"adk_type": "function_call"}}),
+            call(json!([
+                {"header": "Region", "question": "Which region?", "options": ["NA", "EU"], "select": "single"},
+                {"question": "Which metrics?", "options": ["a", "b"], "select": "multiple"},
+                {"question": "Anything else?"}
+            ])),
+        ];
+        assert_eq!(
+            pending_questions(parts.iter()),
+            vec![
+                "Region: Which region? [NA | EU]".to_string(),
+                "Which metrics? [a | b] (pick any)".to_string(),
+                "Anything else?".to_string(),
+            ]
+        );
+        assert!(pending_questions([json!({"text": "hi"})].iter()).is_empty());
     }
 
     #[test]
