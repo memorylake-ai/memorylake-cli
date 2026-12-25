@@ -699,3 +699,108 @@ fn fork_of_an_external_agent_reports_the_server_refusal() {
     let err = assert_failure(&output, &args);
     assert!(err.contains("AGENT_OPERATION_NOT_SUPPORTED"), "{err}");
 }
+
+const ASK_REGION: &str = r#"{"data":{"id":"call_1","name":"ask_user_question","args":{"questions":[{"header":"Region","question":"Which region should the report cover?","options":["North America","Europe"],"select":"single"}]}},"metadata":{"adk_type":"function_call"}}"#;
+const URL_CITATION: &str = r#"{"data":{"annotations":[{"annotation_id":"1","matcher":{"type":"sentence","sentence":"2015"},"data":{"type":"url_citation","title":"Rust Blog","url":"https://blog.rust-lang.org"}}]},"metadata":{"adk_type":"annotation"}}"#;
+
+#[test]
+fn send_prints_the_question_of_a_task_waiting_for_a_reply() {
+    // As documented: the status carries no message; the question is the
+    // `ask_user_question` tool call in `history`.
+    let task = format!(
+        r#"{{"task":{{"id":"run-2","contextId":"ctx-1","status":{{"state":"TASK_STATE_INPUT_REQUIRED"}},"history":[{{"role":"ROLE_USER","parts":[{{"text":"report"}}]}},{{"role":"ROLE_AGENT","parts":[{ASK_REGION}]}}]}}}}"#
+    );
+    let args = ["agent", "send", AGENT, "--skip-memory", "--text", "report"];
+    let (_, output) = exchange_with_remembered_workspace(&task, WS, &args);
+    assert_success(&output, &args);
+
+    assert_eq!(
+        stdout_of(&output),
+        "Region: Which region should the report cover? [North America | Europe]\n"
+    );
+    let stderr = stderr_of(&output);
+    assert!(
+        stderr.contains("--task run-2") && stderr.contains("--context ctx-1"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn send_lists_the_citations_after_the_reply() {
+    let task = format!(
+        r#"{{"task":{{"id":"run-1","contextId":"ctx-1","status":{{"state":"TASK_STATE_COMPLETED"}},"artifacts":[{{"name":"result","parts":[{{"text":"Rust 1.0 was released in 2015."}}]}}],"history":[{{"role":"ROLE_AGENT","parts":[{URL_CITATION}]}}]}}}}"#
+    );
+    let args = [
+        "agent",
+        "send",
+        AGENT,
+        "--skip-memory",
+        "--capability",
+        "web_search",
+        "--capability",
+        "citations",
+        "--text",
+        "when?",
+    ];
+    let (request, output) = exchange_with_remembered_workspace(&task, WS, &args);
+    assert_success(&output, &args);
+
+    assert_eq!(
+        body_json(&request)["metadata"]["memorylake"]["overrides"],
+        serde_json::json!({"capabilitiesOverride": {"web_search": {}, "citations": {}}})
+    );
+    assert_eq!(
+        stdout_of(&output),
+        "Rust 1.0 was released in 2015.\n\nSources:\n[1] Rust Blog <https://blog.rust-lang.org>\n"
+    );
+}
+
+#[test]
+fn send_stream_prints_the_question_and_the_citations_at_the_end() {
+    let question = format!(
+        r#"{{"statusUpdate":{{"taskId":"run-2","contextId":"ctx-1","status":{{"state":"TASK_STATE_WORKING","message":{{"parts":[{ASK_REGION}]}}}}}}}}"#
+    );
+    let citation = format!(
+        r#"{{"statusUpdate":{{"taskId":"run-2","contextId":"ctx-1","status":{{"state":"TASK_STATE_WORKING","message":{{"parts":[{URL_CITATION}]}}}}}}}}"#
+    );
+    let events = [
+        r#"{"task":{"id":"run-2","contextId":"ctx-1","status":{"state":"TASK_STATE_WORKING"}}}"#,
+        r#"{"statusUpdate":{"taskId":"run-2","contextId":"ctx-1","status":{"state":"TASK_STATE_WORKING","message":{"parts":[{"text":"Let me check."}]}}}}"#,
+        citation.as_str(),
+        question.as_str(),
+        r#"{"statusUpdate":{"taskId":"run-2","contextId":"ctx-1","status":{"state":"TASK_STATE_INPUT_REQUIRED"}}}"#,
+    ];
+    let args = [
+        "agent",
+        "send",
+        AGENT,
+        "--skip-memory",
+        "--text",
+        "report",
+        "--stream",
+    ];
+    let (_, output) = exchange_event_stream_with_remembered_workspace(&events, WS, &args);
+    assert_success(&output, &args);
+    assert_eq!(
+        stdout_of(&output),
+        "Let me check.\nRegion: Which region should the report cover? [North America | Europe]\n\nSources:\n[1] Rust Blog <https://blog.rust-lang.org>\n"
+    );
+}
+
+#[test]
+fn send_task_without_its_context_is_refused_before_sending() {
+    let args = [
+        "agent",
+        "send",
+        AGENT,
+        "--skip-memory",
+        "--text",
+        "Europe",
+        "--task",
+        "run-2",
+    ];
+    let home = crate::common::temp_home();
+    let output = crate::common::run(&home, &args);
+    let stderr = assert_failure(&output, &args);
+    assert!(stderr.contains("--context"), "{stderr}");
+}
