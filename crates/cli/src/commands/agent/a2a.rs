@@ -93,7 +93,8 @@ pub struct SendArgs {
     /// settings such as `web_search`'s `open_datasets`, pass the whole
     /// override through `--metadata-json` instead. Capabilities can only be
     /// turned on, not off. `vega` charts are returned as citations, so it
-    /// needs `citations` too.
+    /// needs `citations` too. `hitl` lets the agent stop and ask a question;
+    /// it lasts for the whole task, so a `--task` reply doesn't repeat it.
     #[arg(long = "capability", value_enum, value_name = "NAME")]
     pub capabilities: Vec<CapabilityArg>,
     /// Extra `metadata.memorylake` keys as a JSON object (e.g. `overrides`).
@@ -228,6 +229,9 @@ pub enum CapabilityArg {
     /// Read a web page by URL.
     #[value(name = "web_fetch")]
     WebFetch,
+    /// Let the agent stop and ask you a question (human in the loop).
+    #[value(name = "hitl")]
+    Hitl,
     /// Mask personal information before it reaches the model.
     #[value(name = "pii")]
     Pii,
@@ -245,6 +249,7 @@ impl CapabilityArg {
         match self {
             Self::WebSearch => "web_search",
             Self::WebFetch => "web_fetch",
+            Self::Hitl => "hitl",
             Self::Pii => "pii",
             Self::Vega => "vega",
             Self::Citations => "citations",
@@ -770,12 +775,15 @@ fn describe_source(data: &Value) -> String {
             (title, url) => title.or(url).unwrap_or("web page").to_string(),
         },
         Some("chunk_citation") => {
-            let name = field("source_file_name").unwrap_or("document");
-            if field("source_file_mime_type") == Some("chunk/figure") {
-                format!("{name} (figure)")
-            } else {
-                name.to_string()
+            let mut source = field("source_file_name").unwrap_or("document").to_string();
+            if let Some(pages) = chunk_pages(data) {
+                source.push_str(", ");
+                source.push_str(&pages);
             }
+            if field("source_file_mime_type") == Some("chunk/figure") {
+                source.push_str(" (figure)");
+            }
+            source
         }
         Some("file_citation") => field("name").unwrap_or("data table").to_string(),
         Some("quote") => format!("memory: {}", shorten(field("content").unwrap_or(""), 80)),
@@ -786,6 +794,36 @@ fn describe_source(data: &Value) -> String {
         Some(other) => other.to_string(),
         None => "source".to_string(),
     }
+}
+
+/// The pages a `chunk_citation` passage covers, as `p. 4` or `pp. 4–5`.
+///
+/// Read from `page_number` (where the passage starts) and the `page_number`
+/// of each of its `bounding_boxes`, since a passage can run over a page
+/// break. Pages arrive as floating point (`4.0`); either field can be `null`
+/// or missing, as it is for sources without pages such as spreadsheets.
+fn chunk_pages(data: &Value) -> Option<String> {
+    let boxes = data
+        .get("bounding_boxes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|bounding_box| bounding_box.get("page_number"));
+    let pages: Vec<u64> = data
+        .get("page_number")
+        .into_iter()
+        .chain(boxes)
+        .filter_map(Value::as_f64)
+        .filter(|page| page.is_finite() && *page >= 1.0)
+        .map(|page| page.round() as u64)
+        .collect();
+    let first = *pages.iter().min()?;
+    let last = *pages.iter().max()?;
+    Some(if first == last {
+        format!("p. {first}")
+    } else {
+        format!("pp. {first}–{last}")
+    })
 }
 
 /// `text` cut to at most `max` characters, marked with `…` when cut.
@@ -837,6 +875,15 @@ fn append_parts_text(out: &mut String, parts: Option<&Value>) {
         return;
     };
     for part in parts {
+        // The agent's thinking arrives as text parts too, marked
+        // `metadata.adk_thought`; it is not part of the reply.
+        if part
+            .pointer("/metadata/adk_thought")
+            .and_then(Value::as_bool)
+            == Some(true)
+        {
+            continue;
+        }
         if let Some(fragment) = part.get("text").and_then(Value::as_str) {
             out.push_str(fragment);
         }
@@ -1122,6 +1169,66 @@ mod tests {
         assert!(lines[3].starts_with("[4] chart: Revenue"));
         assert_eq!(lines[4], "[5] sales.xlsx");
         assert_eq!(lines[5], "[6] future_citation");
+    }
+
+    #[test]
+    fn chunk_citations_name_the_pages_the_passage_covers() {
+        let citation = |data: Value| {
+            json!({"data": {"annotations": [{"annotation_id": "1", "data": data}]},
+                   "metadata": {"adk_type": "annotation"}})
+        };
+        let line = |data: Value| citation_lines([citation(data)].iter()).remove(0);
+        assert_eq!(
+            line(
+                json!({"type": "chunk_citation", "source_file_name": "h.pdf",
+                "source_file_mime_type": "chunk/text", "page_number": 4.0,
+                "bounding_boxes": [
+                    {"page_number": 4.0, "left": 0.1, "top": 0.8, "right": 0.9, "bottom": 0.9},
+                    {"page_number": 5.0, "left": 0.1, "top": 0.1, "right": 0.9, "bottom": 0.2}
+                ]})
+            ),
+            "[1] h.pdf, pp. 4–5"
+        );
+        assert_eq!(
+            line(
+                json!({"type": "chunk_citation", "source_file_name": "h.pdf",
+                        "source_file_mime_type": "chunk/figure", "page_number": 7.0,
+                        "bounding_boxes": null})
+            ),
+            "[1] h.pdf, p. 7 (figure)"
+        );
+        assert_eq!(
+            line(
+                json!({"type": "chunk_citation", "source_file_name": "t.xlsx",
+                        "page_number": null, "bounding_boxes": null})
+            ),
+            "[1] t.xlsx"
+        );
+    }
+
+    #[test]
+    fn thinking_text_is_left_out_of_the_reply() {
+        let event = json!({"statusUpdate": {"status": {"state": "TASK_STATE_WORKING", "message": {
+            "parts": [
+                {"text": "**Planning** I should search.", "metadata": {"adk_thought": true}},
+                {"text": "The answer.", "metadata": {"adk_thought": false}},
+                {"text": " Done."}
+            ]
+        }}}});
+        assert_eq!(status_text(&event), "The answer. Done.");
+    }
+
+    #[test]
+    fn hitl_is_sent_as_an_empty_capability() {
+        let mut a = args("agt-1");
+        a.text = vec!["hello".into()];
+        a.skip_memory = true;
+        a.capabilities = vec![CapabilityArg::Hitl];
+        let request = serde_json::to_value(build_request(&a).unwrap()).unwrap();
+        assert_eq!(
+            request.pointer("/metadata/memorylake/overrides/capabilitiesOverride"),
+            Some(&json!({"hitl": {}}))
+        );
     }
 
     #[test]

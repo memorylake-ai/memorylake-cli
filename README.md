@@ -607,7 +607,7 @@ memorylake agent card <agent-id> [--workspace <id>]
 memorylake agent send <agent-id> --text "..." [--text "..."] \
   [--context CTX] [--task TASK] [--stream | --no-wait] [--raw] \
   [--actor ID] [--project ID] [--read-only-project ID]... [--skip-memory] \
-  [--capability web_search|web_fetch|pii|vega|citations]... \
+  [--capability web_search|web_fetch|hitl|pii|vega|citations]... \
   [--metadata-json '{"overrides":{...}}'] [--workspace <id>]
 memorylake agent send <agent-id> --message-json '[{"text":"..."},{"url":"...","mediaType":"image/png"}]'
 memorylake agent send <agent-id> --message-file parts.json
@@ -634,7 +634,7 @@ Pass `--context` to keep talking in the same thread. A task that ends in
 `TASK_STATE_INPUT_REQUIRED` is waiting for your answer to a question, which the
 CLI prints in place of a reply (`Header: question [option | option]`): reply
 with `--task <id> --context <id>`, and the same `--actor` as before. `--task`
-without `--context` is refused, as the server would refuse it. `--stream` prints the reply as it is produced; `--no-wait`
+without `--context` is refused, as the server would refuse it. `--stream` prints the reply as it is produced, leaving out the agent's thinking (text parts marked `adk_thought`; `--raw` keeps them); `--no-wait`
 returns the task as soon as it exists; `--raw` prints the protocol response as
 JSON instead of the reply text.
 
@@ -645,10 +645,13 @@ keep history or artifacts yet, so those come back empty even with
 `--history-length` and `--artifacts`.
 
 `--capability` turns a capability on for one message, with its default
-settings: `web_search`, `web_fetch`, `pii`, `vega` or `citations`. With
+settings: `web_search`, `web_fetch`, `hitl`, `pii`, `vega` or `citations`.
+`hitl` (human in the loop) lets the agent stop and ask you a question; it
+lasts for the task, so your `--task` reply doesn't need it again. With
 `citations`, the sources behind the answer are listed after the reply under
-`Sources:`, numbered as the server numbers them; `--raw` has the full citation
-data. Charts come back as citations, so `vega` needs `citations` too. For
+`Sources:`, numbered as the server numbers them, with the pages a document
+passage covers (`[2] handbook.pdf, pp. 4–5`); `--raw` has the full citation
+data, including each passage's bounding boxes. Charts come back as citations, so `vega` needs `citations` too. For
 settings such as `web_search`'s `open_datasets`, pass the whole
 `overrides.capabilitiesOverride` through `--metadata-json` instead.
 Capabilities can be turned on, not off.
