@@ -147,6 +147,81 @@ fn send_maps_scope_flags_onto_the_memorylake_extension() {
 }
 
 #[test]
+fn send_maps_run_setting_flags_onto_the_memorylake_extension() {
+    let args = [
+        "agent",
+        "send",
+        AGENT,
+        "--text",
+        "ping",
+        "--project",
+        "proj-rw",
+        "--no-extract-facts",
+        "--agent-version",
+        "3",
+        "--artifact-contract",
+        "2",
+        "--citation-nodes",
+        "cited",
+        "--raw",
+    ];
+    let (request, output) = exchange_with_remembered_workspace(COMPLETED_TASK, WS, &args);
+    assert_success(&output, &args);
+
+    assert_eq!(
+        body_json(&request)["metadata"]["memorylake"],
+        serde_json::json!({
+            "readWriteProjectIds": ["proj-rw"],
+            "extractFacts": false,
+            "agentVersion": 3,
+            "artifactContract": 2,
+            "citationNodes": "cited"
+        })
+    );
+}
+
+#[test]
+fn resolve_refs_posts_the_references_with_their_hashes() {
+    let answer = r#"{"results":[{"uri":"ref://a","status":"ok","presignUrl":"https://x/a","stale":false},{"uri":"ref://b","status":"not_found"}]}"#;
+    let args = [
+        "agent",
+        "resolve-refs",
+        AGENT,
+        "ref://a",
+        "ref://b",
+        "--content-hash",
+        "h-a",
+        "--content-hash",
+        "h-b",
+    ];
+    let (request, output) = exchange_with_remembered_workspace(answer, WS, &args);
+    assert_success(&output, &args);
+
+    assert_eq!(
+        request_line(&request),
+        format!("POST {ROOT}/a2a/refs:resolve HTTP/1.1"),
+        "v1.0 extension path; `/a2a/v1/refs:resolve` is protocol 0.3"
+    );
+    assert_eq!(
+        body_json(&request),
+        serde_json::json!({"refs": [
+            {"uri": "ref://a", "contentHash": "h-a"},
+            {"uri": "ref://b", "contentHash": "h-b"}
+        ]})
+    );
+    let printed: Value = serde_json::from_str(&stdout_of(&output)).expect("answer JSON");
+    assert_eq!(printed["results"][1]["status"], "not_found");
+
+    let args = ["agent", "resolve-refs", AGENT, "ref://a"];
+    let (request, output) = exchange_with_remembered_workspace(answer, WS, &args);
+    assert_success(&output, &args);
+    assert_eq!(
+        body_json(&request),
+        serde_json::json!({"refs": [{"uri": "ref://a"}]})
+    );
+}
+
+#[test]
 fn send_no_wait_asks_for_an_immediate_return_and_prints_the_task() {
     let args = [
         "agent",

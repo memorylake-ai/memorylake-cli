@@ -32,6 +32,14 @@ pub(super) fn inspect_documents_path(workspace_id: &str, project_id: &str) -> St
     format!("{}/inspect", documents_path(workspace_id, project_id))
 }
 
+/// Path for asking which Library items a project has documents of.
+pub(super) fn documents_by_drive_items_path(workspace_id: &str, project_id: &str) -> String {
+    format!(
+        "{}/by-drive-items",
+        documents_path(workspace_id, project_id)
+    )
+}
+
 /// Path for reprocessing one failed document.
 pub(super) fn reload_document_path(
     workspace_id: &str,
@@ -118,6 +126,14 @@ mod tests {
         assert_eq!(
             document_path("ws a/b", "proj#c", "doc?d"),
             "/api/v3/workspaces/ws%20a%2Fb/projects/proj%23c/memories/documents/doc%3Fd"
+        );
+    }
+
+    #[test]
+    fn by_drive_items_hangs_off_the_collection() {
+        assert_eq!(
+            documents_by_drive_items_path("ws-1", "proj-1"),
+            "/api/v3/workspaces/ws-1/projects/proj-1/memories/documents/by-drive-items"
         );
     }
 

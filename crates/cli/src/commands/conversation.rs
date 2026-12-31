@@ -91,6 +91,10 @@ pub enum ConversationCommand {
         /// Metadata entry, repeatable (`--metadata key=value`).
         #[arg(long = "metadata", value_name = "KEY=VALUE", value_parser = parse_metadata_pair)]
         metadata: Vec<(String, String)>,
+        /// Keep the messages but remember nothing from them: no facts or
+        /// memories are extracted. Fixed once the conversation exists.
+        #[arg(long)]
+        no_extract_facts: bool,
     },
     /// List conversations in a workspace.
     ///
@@ -342,6 +346,7 @@ pub fn run(
             kind,
             actors,
             metadata,
+            no_extract_facts,
         } => {
             let workspace = require_workspace(&paths, &runtime.profile, workspace)?;
             let request = CreateConversationRequest {
@@ -351,6 +356,7 @@ pub fn run(
                 name,
                 actor_ids: actors.0,
                 metadata: collect_metadata(metadata),
+                extract_facts: no_extract_facts.then_some(false),
             };
             let data = create_conversation(&client, &workspace, &request)
                 .context("create conversation")?;

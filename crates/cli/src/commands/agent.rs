@@ -10,6 +10,7 @@ mod body;
 
 use anyhow::{Context, Result};
 use clap::Subcommand;
+use memorylake_core::api::agents::a2a::RESOLVE_REFS_MAX;
 use memorylake_core::api::agents::{
     BindAgentRequest, FORK_NAME_MAX_CHARS, ForkAgentRequest, ListAgentVersionsParams,
     ListAgentsParams, bind_agent, create_agent, create_agent_version, delete_agent, fork_agent,
@@ -20,8 +21,10 @@ use memorylake_core::{Client, Paths, ResolveOverrides, resolve};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use super::require_workspace;
-use a2a::{SendArgs, TaskCommand, run_card, run_send, run_task, task_workspace_flag};
+use super::{parse_non_blank, require_workspace};
+use a2a::{
+    SendArgs, TaskCommand, run_card, run_resolve_refs, run_send, run_task, task_workspace_flag,
+};
 use body::{FromVersion, load_config_body, reject_config_fields, require_field, set_scalar};
 
 /// Agent subcommands.
@@ -181,6 +184,35 @@ pub enum AgentCommand {
     /// Waits for the answer by default. The reply text goes to stdout; the
     /// task and context ids needed to continue go to stderr.
     Send(SendArgs),
+    /// Exchange file references from a run for fresh download links.
+    ///
+    /// For runs sent with `--artifact-contract 2`, whose files and citations
+    /// carry stable references (`metadata.ref`, a citation's `uri` or
+    /// `chunk_uri`) besides links that expire. Prints one result per
+    /// reference, in order, with its `status` and, when `ok`, a short-lived
+    /// `presignUrl` to use now rather than store.
+    ResolveRefs {
+        /// Agent the run belongs to (must be bound to the workspace).
+        agent_id: String,
+        /// References exactly as the run gave them (1-100).
+        #[arg(
+            required = true,
+            num_args = 1..=RESOLVE_REFS_MAX,
+            value_name = "REF",
+            value_parser = parse_non_blank
+        )]
+        refs: Vec<String>,
+        /// Content hash that came with a reference, so the answer's `stale`
+        /// says whether the file changed since. Repeat once per reference,
+        /// in the same order.
+        #[arg(long = "content-hash", value_name = "HASH", value_parser = parse_non_blank)]
+        content_hashes: Vec<String>,
+        /// Workspace the agent is bound in.
+        ///
+        /// Defaults to the workspace remembered by `workspace use`.
+        #[arg(long)]
+        workspace: Option<String>,
+    },
     /// Inspect, follow, cancel and rate the tasks an agent has run.
     Task {
         #[command(subcommand)]
@@ -381,6 +413,15 @@ pub fn run(command: AgentCommand, profile: Option<String>, base_url: Option<Stri
         AgentCommand::Send(args) => {
             let workspace = require_workspace(&paths, &runtime.profile, args.workspace.clone())?;
             run_send(&client, &workspace, args)?;
+        }
+        AgentCommand::ResolveRefs {
+            agent_id,
+            refs,
+            content_hashes,
+            workspace,
+        } => {
+            let workspace = require_workspace(&paths, &runtime.profile, workspace)?;
+            run_resolve_refs(&client, &workspace, &agent_id, refs, content_hashes)?;
         }
         AgentCommand::Task { command } => {
             let workspace =

@@ -4,12 +4,14 @@
 //! projects plus, optionally, one human actor and one agent whose memories are
 //! in scope. Creating or changing one requires search permission on every
 //! project, actor and agent it names, and each of them must belong to (be
-//! bound to) the boundary's workspace.
+//! bound to) the boundary's workspace. [`search_boundary`] searches everything
+//! a boundary holds in one call.
 
 mod create;
 mod delete;
 mod get;
 mod list;
+mod search;
 mod types;
 mod update;
 
@@ -17,6 +19,7 @@ pub use create::{CreateBoundaryRequest, create_boundary};
 pub use delete::delete_boundary;
 pub use get::{get_boundary, get_boundary_by_custom_id};
 pub use list::{BoundaryList, ListBoundariesParams, list_boundaries};
+pub use search::{BoundarySearchRequest, search_boundary};
 pub use types::Boundary;
 pub use update::{UpdateBoundaryRequest, update_boundary};
 

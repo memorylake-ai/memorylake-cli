@@ -327,7 +327,13 @@ memorylake proj doc download --project <id> <doc-id> [-o PATH] [--force]
 memorylake proj doc delete   --project <id> <doc-id>...
 memorylake proj doc inspect  --project <id> <doc-id>...   # up to 100
 memorylake proj doc reload   --project <id> <doc-id>
+memorylake proj doc imported --project <id> <item-id>...  # up to 100
 ```
+
+`imported` tells which Library files the project already has a document of,
+for example before importing them: one entry per id with `imported` and, when
+true, its `document_id`. It only reads, and needs no permission on the project.
+A folder is always `false`; ask with the ids of the files in it.
 
 `list` without `--project` lists every project's documents, one project after
 another; each item carries its `project_id`, and `--continuation-token` pages
@@ -493,7 +499,7 @@ background.
 
 ```bash
 memorylake conv create --custom-id session-42 --project <id> --actors a1[,a2] \
-  [--name "Q3 Planning"] [--kind DIRECT|GROUP] [--metadata k=v ...]
+  [--name "Q3 Planning"] [--kind DIRECT|GROUP] [--metadata k=v ...] [--no-extract-facts]
 
 memorylake conv list [--page-size N] [--continuation-token TOKEN]
 memorylake conv get <id> [--by-custom-id]
@@ -511,6 +517,10 @@ memorylake conv fact-actions <conv-id> (--project <id> | --actor <id>) \
   [--message <msg-id>] [--by-custom-id] [--page-size N] [--continuation-token TOKEN]
 memorylake conv consumed-messages <conv-id> --message <msg-id> [--by-custom-id]
 ```
+
+`--no-extract-facts` keeps a conversation's messages but remembers nothing from
+them; it is fixed once the conversation exists, and `conv get` shows it as
+`extract_facts`.
 
 Message content is a list of typed blocks. Each `--text` becomes one `TEXT`
 block; use `--content-json` / `--content-file` for `FILE`, `IMAGE`, `THINKING`,
@@ -607,6 +617,7 @@ memorylake agent card <agent-id> [--workspace <id>]
 memorylake agent send <agent-id> --text "..." [--text "..."] \
   [--context CTX] [--task TASK] [--stream | --no-wait] [--raw] \
   [--actor ID] [--project ID] [--read-only-project ID]... [--skip-memory] \
+  [--no-extract-facts] [--agent-version N] [--artifact-contract 1|2] [--citation-nodes all|cited] \
   [--capability web_search|web_fetch|hitl|pii|vega|citations]... \
   [--metadata-json '{"overrides":{...}}'] [--workspace <id>]
 memorylake agent send <agent-id> --message-json '[{"text":"..."},{"url":"...","mediaType":"image/png"}]'
@@ -618,6 +629,8 @@ memorylake agent task get      <agent-id> <task-id> [--history-length N]
 memorylake agent task subscribe <agent-id> <task-id> [--raw]
 memorylake agent task cancel   <agent-id> <task-id>
 memorylake agent task feedback <agent-id> <task-id> --rating up|down [--comment TEXT]
+
+memorylake agent resolve-refs <agent-id> <ref>... [--content-hash HASH]...   # up to 100
 ```
 
 `send` waits for the answer and prints the reply text on stdout; the task id,
@@ -670,6 +683,19 @@ goes through `--metadata-json`. The server refuses a message without the
 extension, continued conversations included, so every `send` needs at least one
 of these — usually `--project` or `--skip-memory`; the CLI says so before
 sending.
+
+`--no-extract-facts` keeps a conversation out of memory: the agent still
+answers from memory and documents, but nothing new is remembered (unlike
+`--skip-memory`, which drops memory for one message). `--agent-version` pins a
+new conversation to one version of the agent. Both are fixed by the message that
+starts the conversation, so repeat them on every message of it.
+`--citation-nodes cited` keeps only the citations the answer uses.
+`--artifact-contract 2` makes the result name its files by stable references
+(a file's `metadata.ref`, a citation's `uri` / `chunk_uri`) besides links that
+expire; `agent resolve-refs` trades references for fresh download links, one
+result per reference with its `status` and, when `ok`, a `presignUrl` to use
+right away. Give `--content-hash` once per reference to learn whether a file
+changed since (`stale`).
 
 Feedback is a MemoryLake extension to A2A. `task feedback` records a rating on
 the task; `task get` reads it back under `metadata."task-feedback/v1"`.
@@ -752,6 +778,8 @@ memorylake boundary update <id> [--name NAME] \
   [--projects ID,ID | --clear-projects] \
   [--read-only-projects ID,ID | --clear-read-only-projects] \
   [--human-actor ID | --clear-human-actor] [--agent ID | --clear-agent]
+memorylake boundary search <id> "query" [--types document,fact,database] \
+  [--top-k N] [--effort max|high|low] [--compact]
 memorylake boundary delete <id>
 ```
 
@@ -760,6 +788,12 @@ plus, optionally, one human actor and one agent whose memories are in scope.
 Everything it names must belong to its workspace — projects must exist there,
 and the actor and agent must be bound to it — and you need search permission on
 each. `--projects` on `update` replaces the list rather than adding to it.
+
+`boundary search` searches everything a boundary holds in one call — its
+read-write and read-only projects, its human actor and its agent — and prints
+the same shape as `memorylake search`. It cannot be narrowed to part of the
+boundary; a boundary that names no actor and no agent searches only its
+projects, without adding your own memories.
 
 ### Search
 

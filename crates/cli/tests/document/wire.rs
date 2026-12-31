@@ -907,6 +907,47 @@ fn inspect_posts_the_ids_and_names_the_ones_left_out() {
 }
 
 #[test]
+fn imported_posts_the_item_ids_and_prints_the_answer() {
+    let response = r#"{"success":true,"data":{"items":[{"drive_item_id":"sc-1:a","imported":true,"document_id":"doc-1"},{"drive_item_id":"sc-1:b","imported":false}]}}"#;
+    let (requests, output) = exchange(
+        &[response],
+        &[
+            "project",
+            "document",
+            "imported",
+            "--workspace",
+            "ws-1",
+            "--project",
+            "proj-1",
+            "sc-1:a",
+            "sc-1:b",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr_of(&output));
+
+    assert_eq!(requests.len(), 1);
+    assert!(
+        request_line(&requests[0]).starts_with(&format!("POST {DOCUMENTS_PATH}/by-drive-items ")),
+        "{}",
+        request_line(&requests[0])
+    );
+    assert!(
+        requests[0].ends_with(r#"{"drive_item_ids":["sc-1:a","sc-1:b"]}"#),
+        "{}",
+        requests[0]
+    );
+
+    let printed: serde_json::Value =
+        serde_json::from_str(&stdout_of(&output)).expect("lookup JSON");
+    assert_eq!(printed["items"][0]["document_id"], "doc-1");
+    assert_eq!(printed["items"][1]["imported"], false);
+    assert!(
+        printed["items"][1].get("document_id").is_none(),
+        "{printed}"
+    );
+}
+
+#[test]
 fn reload_posts_to_the_document_verb_and_confirms() {
     let (requests, output) = exchange(
         &[r#"{"success":true}"#],

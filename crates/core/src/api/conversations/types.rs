@@ -102,6 +102,10 @@ pub struct Conversation {
     /// Arbitrary key/value metadata.
     #[serde(default)]
     pub metadata: Option<Metadata>,
+    /// Whether what is said in the conversation becomes memory. Absent from
+    /// servers that predate the setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extract_facts: Option<bool>,
     /// Creation timestamp (ISO 8601).
     #[serde(default)]
     pub created_at: Option<String>,

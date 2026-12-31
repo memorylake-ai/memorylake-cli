@@ -18,10 +18,10 @@ use clap::{Args, Subcommand, ValueEnum};
 use memorylake_core::Client;
 use memorylake_core::api::agents::a2a::{
     FEEDBACK_COMMENT_MAX_CHARS, ListTasksParams, MemorylakeExtension, Message, ROLE_USER, Rating,
-    SendConfiguration, SendMessageRequest, SendMetadata, TASK_STATE_COMPLETED,
-    TASK_STATE_INPUT_REQUIRED, TaskFeedbackRequest, cancel_task, get_agent_card, get_task,
-    is_terminal_state, list_tasks, send_message, stream_message, submit_task_feedback,
-    subscribe_task, text_part,
+    RefToResolve, ResolveRefsRequest, SendConfiguration, SendMessageRequest, SendMetadata,
+    TASK_STATE_COMPLETED, TASK_STATE_INPUT_REQUIRED, TaskFeedbackRequest, cancel_task,
+    get_agent_card, get_task, is_terminal_state, list_tasks, resolve_refs, send_message,
+    stream_message, submit_task_feedback, subscribe_task, text_part,
 };
 use serde_json::{Map, Value};
 
@@ -87,6 +87,32 @@ pub struct SendArgs {
     /// agent can't read them without a project, and the task fails.
     #[arg(long)]
     pub skip_memory: bool,
+    /// Keep this conversation out of memory: the agent still answers from
+    /// memory and documents, but nothing new is remembered (`extractFacts:
+    /// false`).
+    ///
+    /// Fixed by the message that starts the conversation: continuing one
+    /// with a different setting is refused, so repeat the flag on every
+    /// message of the conversation. Attached files are still imported.
+    #[arg(long)]
+    pub no_extract_facts: bool,
+    /// Agent version a new conversation runs on (default: the latest).
+    ///
+    /// Takes effect on the message that starts the conversation, which keeps
+    /// that version afterwards; a later message must omit it or name the
+    /// same version.
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+    pub agent_version: Option<u32>,
+    /// How the result names its files: 1 download links that expire
+    /// (default), 2 stable references too.
+    ///
+    /// Exchange a reference for a fresh link with `agent resolve-refs`. An
+    /// agent that only supports 1 refuses 2.
+    #[arg(long, value_name = "1|2", value_parser = clap::value_parser!(u8).range(1..=2))]
+    pub artifact_contract: Option<u8>,
+    /// Which citation nodes the result carries (default: all).
+    #[arg(long, value_enum, value_name = "WHICH")]
+    pub citation_nodes: Option<CitationNodesArg>,
     /// Turn a capability on for this message only. Repeatable.
     ///
     /// Sent as `overrides.capabilitiesOverride` with default settings; for
@@ -257,6 +283,25 @@ impl CapabilityArg {
     }
 }
 
+/// `--citation-nodes` as spelled on the command line and on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum CitationNodesArg {
+    /// Every citation node.
+    All,
+    /// Only the nodes the answer cites, and everything they derive from.
+    Cited,
+}
+
+impl CitationNodesArg {
+    /// Value of `citationNodes`.
+    fn wire_name(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Cited => "cited",
+        }
+    }
+}
+
 /// `--rating` as spelled on the command line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum RatingArg {
@@ -280,6 +325,46 @@ pub fn run_card(client: &Client, workspace: &str, agent_id: &str) -> Result<()> 
     let card = get_agent_card(client, workspace, agent_id)
         .with_context(|| format!("get agent card of `{agent_id}` in workspace `{workspace}`"))?;
     print_json(&card)
+}
+
+/// `agent resolve-refs`: trade stable file references for fresh links.
+///
+/// `content_hashes`, when given, pair with `refs` by position.
+pub fn run_resolve_refs(
+    client: &Client,
+    workspace: &str,
+    agent_id: &str,
+    refs: Vec<String>,
+    content_hashes: Vec<String>,
+) -> Result<()> {
+    let request = build_resolve_refs_request(refs, content_hashes)?;
+    let data = resolve_refs(client, workspace, agent_id, &request)
+        .with_context(|| format!("resolve file references with agent `{agent_id}`"))?;
+    print_json(&data)
+}
+
+/// Pair each reference with its `--content-hash`, if hashes were given.
+fn build_resolve_refs_request(
+    refs: Vec<String>,
+    content_hashes: Vec<String>,
+) -> Result<ResolveRefsRequest> {
+    if !content_hashes.is_empty() && content_hashes.len() != refs.len() {
+        bail!(
+            "got {} --content-hash value(s) for {} reference(s); pass one per reference, \
+             in the same order, or none",
+            content_hashes.len(),
+            refs.len()
+        );
+    }
+    let mut hashes = content_hashes.into_iter();
+    let refs = refs
+        .into_iter()
+        .map(|uri| RefToResolve {
+            uri,
+            content_hash: hashes.next(),
+        })
+        .collect();
+    Ok(ResolveRefsRequest { refs })
 }
 
 /// `agent send`.
@@ -445,6 +530,12 @@ pub fn build_request(args: &SendArgs) -> Result<SendMessageRequest> {
         read_only_project_ids: args.read_only_projects.clone(),
         file_import_project_id: args.file_import_project.clone(),
         skip_memory: args.skip_memory.then_some(true),
+        extract_facts: args.no_extract_facts.then_some(false),
+        agent_version: args.agent_version,
+        artifact_contract: args.artifact_contract,
+        citation_nodes: args
+            .citation_nodes
+            .map(|which| which.wire_name().to_string()),
         extra: Map::new(),
     };
     if let Some(json) = &args.metadata_json {
@@ -578,6 +669,26 @@ fn parse_extra_metadata(json: &str, flags: &MemorylakeExtension) -> Result<Map<S
             "--file-import-project",
         ),
         ("skipMemory", flags.skip_memory.is_some(), "--skip-memory"),
+        (
+            "extractFacts",
+            flags.extract_facts.is_some(),
+            "--no-extract-facts",
+        ),
+        (
+            "agentVersion",
+            flags.agent_version.is_some(),
+            "--agent-version",
+        ),
+        (
+            "artifactContract",
+            flags.artifact_contract.is_some(),
+            "--artifact-contract",
+        ),
+        (
+            "citationNodes",
+            flags.citation_nodes.is_some(),
+            "--citation-nodes",
+        ),
     ];
     for (key, set_by_flag, flag) in owned {
         if extra.contains_key(key) {
@@ -1099,10 +1210,46 @@ mod tests {
             read_only_projects: vec![],
             file_import_project: None,
             skip_memory: false,
+            no_extract_facts: false,
+            agent_version: None,
+            artifact_contract: None,
+            citation_nodes: None,
             capabilities: vec![],
             metadata_json: None,
             workspace: None,
         }
+    }
+
+    #[test]
+    fn content_hashes_pair_with_references_by_position() {
+        let request = build_resolve_refs_request(
+            vec!["ref://a".into(), "ref://b".into()],
+            vec!["h-a".into(), "h-b".into()],
+        )
+        .unwrap();
+        assert_eq!(request.refs[1].uri, "ref://b");
+        assert_eq!(request.refs[1].content_hash.as_deref(), Some("h-b"));
+
+        let request = build_resolve_refs_request(vec!["ref://a".into()], vec![]).unwrap();
+        assert_eq!(request.refs[0].content_hash, None);
+
+        let err = build_resolve_refs_request(vec!["ref://a".into()], vec!["h".into(), "i".into()])
+            .unwrap_err();
+        assert!(err.to_string().contains("2 --content-hash"), "{err}");
+    }
+
+    #[test]
+    fn no_extract_facts_alone_is_enough_metadata() {
+        // A conversation kept out of memory still needs somewhere to read
+        // from, but the flag itself must reach the wire as `false`.
+        let mut a = args("agt-1");
+        a.text = vec!["hi".into()];
+        a.no_extract_facts = true;
+        let body = serde_json::to_value(build_request(&a).unwrap()).unwrap();
+        assert_eq!(
+            body["metadata"]["memorylake"],
+            json!({"extractFacts": false})
+        );
     }
 
     #[test]
