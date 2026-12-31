@@ -11,6 +11,7 @@
 //! to `okay` or `error`, observable only through [`get_document`] or
 //! [`list_documents`].
 
+mod by_drive_items;
 mod delete;
 mod download;
 mod get;
@@ -22,6 +23,10 @@ mod path;
 mod reload;
 mod types;
 
+pub use by_drive_items::{
+    BY_DRIVE_ITEMS_MAX, DriveItemDocument, DriveItemDocuments, FindDocumentsByDriveItemsRequest,
+    find_documents_by_drive_items,
+};
 pub use delete::{DeleteDocumentsRequest, delete_documents};
 pub use download::download_document;
 pub use get::get_document;

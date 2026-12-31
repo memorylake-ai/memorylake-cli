@@ -128,9 +128,29 @@ pub struct MemorylakeExtension {
     /// into. Must be one of this request's read-write or read-only projects.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_import_project_id: Option<String>,
-    /// Do not extract memories from this exchange.
+    /// Answer this one message without memory: nothing is looked up and the
+    /// message is not added to the conversation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skip_memory: Option<bool>,
+    /// Whether what is said in the conversation becomes memory. `Some(false)`
+    /// still answers from memory but remembers nothing new. Fixed by the
+    /// message that starts the conversation; a later message must omit it
+    /// or repeat the same value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extract_facts: Option<bool>,
+    /// Agent version a new conversation runs on (1 or more). Fixed by the
+    /// message that starts the conversation; omitted means the latest.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_version: Option<u32>,
+    /// How the result names its files: `1` download links that expire
+    /// (default), `2` stable references too, exchanged for fresh links with
+    /// `refs:resolve`. Fixed when the run is created.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artifact_contract: Option<u8>,
+    /// Which citation nodes the result carries: `all` (default) or `cited`.
+    /// Fixed when the run is created.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub citation_nodes: Option<String>,
     /// Unmodelled keys, merged into the object as given.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -144,6 +164,10 @@ impl MemorylakeExtension {
             && self.read_only_project_ids.is_empty()
             && self.file_import_project_id.is_none()
             && self.skip_memory.is_none()
+            && self.extract_facts.is_none()
+            && self.agent_version.is_none()
+            && self.artifact_contract.is_none()
+            && self.citation_nodes.is_none()
             && self.extra.is_empty()
     }
 }
@@ -191,6 +215,10 @@ mod tests {
                 read_only_project_ids: vec!["proj-2".into()],
                 file_import_project_id: Some("proj-4".into()),
                 skip_memory: Some(true),
+                extract_facts: Some(false),
+                agent_version: Some(2),
+                artifact_contract: Some(2),
+                citation_nodes: Some("cited".into()),
                 extra: Map::new(),
             },
         });
@@ -207,7 +235,11 @@ mod tests {
                     "readWriteProjectIds": ["proj-1", "proj-4"],
                     "readOnlyProjectIds": ["proj-2"],
                     "fileImportProjectId": "proj-4",
-                    "skipMemory": true
+                    "skipMemory": true,
+                    "extractFacts": false,
+                    "agentVersion": 2,
+                    "artifactContract": 2,
+                    "citationNodes": "cited"
                 }}
             })
         );

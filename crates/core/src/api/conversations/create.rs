@@ -38,9 +38,15 @@ pub struct CreateConversationRequest {
     /// Required: the API rejects a create whose `actor_ids` is missing or
     /// empty, so this is always sent.
     pub actor_ids: Vec<String>,
-    /// Arbitrary key/value metadata.
+    /// Arbitrary key/value metadata. Must not carry an `extract_facts` key;
+    /// that is [`Self::extract_facts`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<Metadata>,
+    /// Whether what is said becomes memory. `Some(false)` keeps the messages
+    /// but remembers nothing from them; omitted means they become memory.
+    /// Fixed once the conversation exists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extract_facts: Option<bool>,
 }
 
 /// Create a conversation inside `workspace_id`.
@@ -65,6 +71,7 @@ mod tests {
             name: None,
             actor_ids: vec!["actor-1".into()],
             metadata: None,
+            extract_facts: None,
         }
     }
 
@@ -91,6 +98,7 @@ mod tests {
             actor_ids: vec!["actor-1".into(), "actor-2".into()],
             metadata: Some(Metadata::from([("team".to_string(), "core".to_string())])),
             kind: ConversationKind::Group,
+            extract_facts: Some(false),
             ..minimal()
         };
         assert_eq!(
@@ -101,7 +109,8 @@ mod tests {
                 "rw_project_ids": ["proj-1"],
                 "name": "Q3 Planning",
                 "actor_ids": ["actor-1", "actor-2"],
-                "metadata": {"team": "core"}
+                "metadata": {"team": "core"},
+                "extract_facts": false
             })
         );
     }

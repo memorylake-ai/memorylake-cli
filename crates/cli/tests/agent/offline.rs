@@ -507,6 +507,86 @@ fn send_rejects_metadata_json_that_duplicates_a_flag() {
 }
 
 #[test]
+fn send_rejects_run_settings_in_metadata_json_that_have_a_flag() {
+    let home = temp_home();
+    seed_credentials(&home);
+    for (key, flag) in [
+        ("extractFacts", "--no-extract-facts"),
+        ("agentVersion", "--agent-version"),
+        ("artifactContract", "--artifact-contract"),
+        ("citationNodes", "--citation-nodes"),
+    ] {
+        let metadata = format!(r#"{{"{key}":1}}"#);
+        let args = [
+            "agent",
+            "send",
+            "agt-1",
+            "--workspace",
+            "ws-1",
+            "--text",
+            "hi",
+            "--skip-memory",
+            "--metadata-json",
+            &metadata,
+        ];
+        let err = assert_failure(&run(&home, &args), &args);
+        assert!(err.contains(key) && err.contains(flag), "{err}");
+        assert_no_request_attempted(&err);
+    }
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn send_rejects_out_of_range_run_settings() {
+    let home = temp_home();
+    for (flag, value) in [
+        ("--artifact-contract", "3"),
+        ("--artifact-contract", "0"),
+        ("--agent-version", "0"),
+        ("--citation-nodes", "some"),
+    ] {
+        let args = [
+            "agent",
+            "send",
+            "agt-1",
+            "--text",
+            "hi",
+            "--skip-memory",
+            flag,
+            value,
+        ];
+        let err = assert_failure(&run(&home, &args), &args);
+        assert!(err.contains(flag), "{flag} {value}: {err}");
+    }
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn resolve_refs_needs_one_hash_per_reference_or_none() {
+    let home = temp_home();
+    seed_credentials(&home);
+    let args = [
+        "agent",
+        "resolve-refs",
+        "agt-1",
+        "--workspace",
+        "ws-1",
+        "ref://a",
+        "ref://b",
+        "--content-hash",
+        "h-a",
+    ];
+    let err = assert_failure(&run(&home, &args), &args);
+    assert!(err.contains("one per reference"), "{err}");
+    assert_no_request_attempted(&err);
+
+    let args = ["agent", "resolve-refs", "agt-1"];
+    let err = assert_failure(&run(&home, &args), &args);
+    assert!(err.contains("<REF>"), "{err}");
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
 fn task_feedback_validates_its_arguments_locally() {
     let home = temp_home();
     seed_credentials(&home);

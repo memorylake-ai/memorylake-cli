@@ -9,7 +9,7 @@ fn help_lists_every_boundary_subcommand() {
     let home = temp_home();
     let args = ["boundary", "--help"];
     let stdout = assert_success(&run(&home, &args), &args);
-    for subcommand in ["list", "create", "get", "update", "delete"] {
+    for subcommand in ["list", "create", "get", "update", "search", "delete"] {
         assert!(
             stdout.contains(subcommand),
             "missing `{subcommand}`: {stdout}"

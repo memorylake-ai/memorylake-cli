@@ -99,6 +99,7 @@ fn create_maps_every_flag_onto_its_documented_field() {
             "team=core",
             "--metadata",
             "source=cli",
+            "--no-extract-facts",
         ],
     );
     assert_success(&output, &["conversation", "create"]);
@@ -111,10 +112,34 @@ fn create_maps_every_flag_onto_its_documented_field() {
             "rw_project_ids": ["proj-1"],
             "name": "Q3 Planning",
             "actor_ids": ["actor-1", "actor-2"],
-            "metadata": {"team": "core", "source": "cli"}
+            "metadata": {"team": "core", "source": "cli"},
+            "extract_facts": false
         }),
         "the API takes the project as a one-element `rw_project_ids` list"
     );
+}
+
+#[test]
+fn create_prints_whether_the_conversation_is_remembered() {
+    let response =
+        r#"{"success":true,"data":{"id":"conv-1","kind":"DIRECT","extract_facts":false}}"#;
+    let args = [
+        "conversation",
+        "create",
+        "--workspace",
+        "ws-1",
+        "--custom-id",
+        "session-42",
+        "--project",
+        "proj-1",
+        "--actors",
+        "actor-1",
+        "--no-extract-facts",
+    ];
+    let (_, output) = exchange(response, &args);
+    let stdout = assert_success(&output, &args);
+    let printed: Value = serde_json::from_str(&stdout).expect("stdout JSON");
+    assert_eq!(printed["extract_facts"], false);
 }
 
 #[test]

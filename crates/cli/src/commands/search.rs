@@ -64,7 +64,7 @@ fn wants_projects(types: Option<&[MemoryType]>) -> bool {
 }
 
 /// Parse `--effort`, rejecting levels the API would answer with `400`.
-fn parse_effort(raw: &str) -> std::result::Result<SearchEffort, String> {
+pub(crate) fn parse_effort(raw: &str) -> std::result::Result<SearchEffort, String> {
     SearchEffort::from_wire(raw).ok_or_else(|| {
         let accepted = SearchEffort::ALL
             .into_iter()
@@ -78,7 +78,7 @@ fn parse_effort(raw: &str) -> std::result::Result<SearchEffort, String> {
 /// Reject a query that carries no searchable text.
 ///
 /// Trimming here also keeps a stray shell-quoted space out of the request.
-fn parse_query(raw: &str) -> std::result::Result<String, String> {
+pub(crate) fn parse_query(raw: &str) -> std::result::Result<String, String> {
     let query = raw.trim();
     if query.is_empty() {
         return Err("must not be empty".to_string());
@@ -96,7 +96,7 @@ pub struct IdList(pub(crate) Vec<String>);
 
 /// One flag's worth of memory types, already split and validated.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MemoryTypeList(Vec<MemoryType>);
+pub struct MemoryTypeList(pub(crate) Vec<MemoryType>);
 
 /// Split one comma-separated flag value into trimmed, non-empty entries.
 ///
@@ -127,7 +127,7 @@ pub(crate) fn parse_id_list(raw: &str) -> std::result::Result<IdList, String> {
 }
 
 /// Parse a comma-separated memory-type filter, rejecting unknown values.
-fn parse_memory_types(raw: &str) -> std::result::Result<MemoryTypeList, String> {
+pub(crate) fn parse_memory_types(raw: &str) -> std::result::Result<MemoryTypeList, String> {
     split_csv(raw)?
         .into_iter()
         .map(|entry| {

@@ -95,12 +95,15 @@ write to; it does not force every fact into that project.
 A boundary is a named, saved search scope in a workspace: a set of projects,
 plus optionally one human actor and one agent. Everything it names must exist
 in, or be bound to, its workspace. `memorylake search` does not take a
-boundary; it takes `--projects` and `--actors` directly.
+boundary; it takes `--projects` and `--actors` directly. To search everything a
+boundary holds, use `memorylake boundary search <id> "query"` (same output shape,
+always the whole boundary).
 
 ```bash
 memorylake boundary list --workspace ws-123
 memorylake boundary create --name "Sales team" --projects proj-1,proj-2 --human-actor act-123
 memorylake boundary update bnd-123 --projects proj-1,proj-2,proj-3
+memorylake boundary search bnd-123 "pricing decisions" --types fact,document
 ```
 
 `--projects` on `boundary update` replaces the list: name every project to

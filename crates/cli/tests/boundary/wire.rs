@@ -157,6 +157,48 @@ fn update_sends_values_and_spells_clears_the_way_the_api_does() {
 }
 
 #[test]
+fn search_posts_the_query_and_options_to_the_boundary() {
+    let results = r#"{"success":true,"data":{"documents":[],"facts":[{"id":"fact-1","fact":"likes tea","rank":1}],"databases":[]}}"#;
+    let args = [
+        "boundary",
+        "search",
+        "bnd-1",
+        " tea ",
+        "--types",
+        "fact,document",
+        "--top-k",
+        "3",
+        "--effort",
+        "high",
+    ];
+    let (request, output) = exchange(results, &args);
+    let stdout = assert_success(&output, &args);
+    assert_eq!(
+        request_line(&request),
+        "POST /api/v3/boundaries/bnd-1/memories/search HTTP/1.1"
+    );
+    assert_eq!(
+        body_json(&request),
+        serde_json::json!({
+            "query": "tea",
+            "memory_types": ["fact", "document"],
+            "top_k": 3,
+            "search_effort": "high"
+        }),
+        "no project or actor filter: the boundary is always searched whole"
+    );
+    let printed: Value = serde_json::from_str(&stdout).expect("stdout JSON");
+    assert_eq!(printed["facts"][0]["id"], "fact-1");
+
+    let args = ["boundary", "search", "bnd-1", "tea", "--compact"];
+    let (request, output) = exchange(results, &args);
+    let stdout = assert_success(&output, &args);
+    assert_eq!(body_json(&request), serde_json::json!({"query": "tea"}));
+    let printed: Value = serde_json::from_str(&stdout).expect("stdout JSON");
+    assert_eq!(printed["facts"][0]["fact"], "likes tea");
+}
+
+#[test]
 fn delete_prints_a_confirmation() {
     let args = ["boundary", "delete", "bnd-1"];
     let (request, output) = exchange(r#"{"success":true}"#, &args);

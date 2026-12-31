@@ -3,17 +3,23 @@
 //! A boundary is a named, saved search scope inside a workspace: a set of
 //! projects plus, optionally, one human actor and one agent whose memories are
 //! in scope. Everything it names must belong to its workspace, and creating or
-//! changing one needs search permission on each of them.
+//! changing one needs search permission on each of them. `boundary search`
+//! searches everything a boundary holds in one call.
 
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use memorylake_core::api::boundaries::{
-    CreateBoundaryRequest, ListBoundariesParams, UpdateBoundaryRequest, create_boundary,
-    delete_boundary, get_boundary, get_boundary_by_custom_id, list_boundaries, update_boundary,
+    BoundarySearchRequest, CreateBoundaryRequest, ListBoundariesParams, UpdateBoundaryRequest,
+    create_boundary, delete_boundary, get_boundary, get_boundary_by_custom_id, list_boundaries,
+    search_boundary, update_boundary,
 };
+use memorylake_core::api::search::SearchEffort;
 use memorylake_core::{Client, Paths, ResolveOverrides, resolve};
 
-use super::search::{IdList, parse_id_list};
+use super::compact::{self, COMPACT_HELP};
+use super::search::{
+    IdList, MemoryTypeList, parse_effort, parse_id_list, parse_memory_types, parse_query,
+};
 use super::{ensure_workspace_if_empty, parse_non_blank, print_json, require_workspace};
 
 /// Longest boundary name the API accepts.
@@ -113,6 +119,36 @@ pub enum BoundaryCommand {
         /// Remove the agent from the scope.
         #[arg(long)]
         clear_agent: bool,
+    },
+    /// Search documents, facts and databases across everything a boundary
+    /// holds.
+    ///
+    /// Always covers the whole boundary: its read-write and read-only
+    /// projects, its human actor and its agent. A boundary that names no
+    /// actor and no agent searches only its projects; your own memories are
+    /// not added. Output has the same shape as `memorylake search`.
+    Search {
+        /// Boundary id.
+        #[arg(value_parser = parse_non_blank)]
+        id: String,
+        /// Natural language query.
+        #[arg(value_parser = parse_query)]
+        query: String,
+        /// Limit to these memory types (comma-separated): document, fact,
+        /// database.
+        #[arg(long, value_name = "TYPES", value_parser = parse_memory_types)]
+        types: Option<MemoryTypeList>,
+        /// Maximum results in total, shared across every memory type (1-1000).
+        /// The server defaults to 10.
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=1000))]
+        top_k: Option<u32>,
+        /// How deep to search (max, high, low). Lower levels are faster but
+        /// may return fewer or different results. The server picks the
+        /// default.
+        #[arg(long, value_name = "LEVEL", value_parser = parse_effort)]
+        effort: Option<SearchEffort>,
+        #[arg(long, help = COMPACT_HELP)]
+        compact: bool,
     },
     /// Delete a boundary. There is no confirmation prompt.
     Delete {
@@ -227,6 +263,28 @@ pub fn run(
             let data = update_boundary(&client, &id, &request)
                 .with_context(|| format!("update boundary `{id}`"))?;
             print_json(&data)?;
+        }
+        BoundaryCommand::Search {
+            id,
+            query,
+            types,
+            top_k,
+            effort,
+            compact,
+        } => {
+            let request = BoundarySearchRequest {
+                query,
+                memory_types: types.map(|list| list.0),
+                top_k,
+                search_effort: effort,
+            };
+            let data = search_boundary(&client, &id, &request)
+                .with_context(|| format!("search boundary `{id}`"))?;
+            if compact {
+                print_json(&compact::search(&data))?;
+            } else {
+                print_json(&data)?;
+            }
         }
         BoundaryCommand::Delete { id } => {
             delete_boundary(&client, &id).with_context(|| format!("delete boundary `{id}`"))?;

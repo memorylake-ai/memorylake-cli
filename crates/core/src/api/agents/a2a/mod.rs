@@ -19,6 +19,7 @@
 
 mod card;
 mod error;
+mod refs;
 mod send;
 mod subscribe;
 mod tasks;
@@ -26,6 +27,7 @@ mod types;
 
 pub use card::get_agent_card;
 pub use error::describe_a2a_error;
+pub use refs::{RESOLVE_REFS_MAX, RefToResolve, ResolveRefsRequest, resolve_refs};
 pub use send::{send_message, stream_message};
 pub use subscribe::subscribe_task;
 pub use tasks::{
@@ -105,6 +107,11 @@ fn task_subscribe_path(workspace_id: &str, agent_id: &str, task_id: &str) -> Str
     format!("{}:subscribe", task_path(workspace_id, agent_id, task_id))
 }
 
+/// `.../a2a/refs:resolve` (MemoryLake extension, A2A v1.0)
+fn refs_resolve_path(workspace_id: &str, agent_id: &str) -> String {
+    format!("{}/refs:resolve", a2a_root(workspace_id, agent_id))
+}
+
 /// Headers that turn the feedback extension on for a request.
 fn feedback_extension_headers() -> [(&'static str, &'static str); 1] {
     [(A2A_EXTENSIONS_HEADER, TASK_FEEDBACK_EXTENSION_URI)]
@@ -128,6 +135,10 @@ mod tests {
             format!("{ROOT}/a2a/message:stream")
         );
         assert_eq!(tasks_path("ws-1", "agt-1"), format!("{ROOT}/a2a/tasks"));
+        assert_eq!(
+            refs_resolve_path("ws-1", "agt-1"),
+            format!("{ROOT}/a2a/refs:resolve")
+        );
         assert_eq!(
             task_path("ws-1", "agt-1", "run-1"),
             format!("{ROOT}/a2a/tasks/run-1")

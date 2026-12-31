@@ -19,12 +19,13 @@ use crate::commands::{ensure_workspace_if_empty, require_workspace};
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use memorylake_core::api::documents::{
-    DOCUMENT_STATUS_ERROR, DeleteDocumentsRequest, Document, DocumentInspection, DocumentList,
-    DriveItemSelection, INSPECT_MAX_DOCUMENTS, ImportDocumentsRequest, ImportOutcome,
-    InspectDocumentsRequest, ListDocumentsParams, ListGraphChildrenParams, delete_documents,
-    download_document, get_document, get_document_graph, get_graph_node, get_graph_schema,
-    import_documents, inspect_documents, is_terminal_status, list_documents, list_graph_children,
-    reload_document,
+    BY_DRIVE_ITEMS_MAX, DOCUMENT_STATUS_ERROR, DeleteDocumentsRequest, Document,
+    DocumentInspection, DocumentList, DriveItemSelection, FindDocumentsByDriveItemsRequest,
+    INSPECT_MAX_DOCUMENTS, ImportDocumentsRequest, ImportOutcome, InspectDocumentsRequest,
+    ListDocumentsParams, ListGraphChildrenParams, delete_documents, download_document,
+    find_documents_by_drive_items, get_document, get_document_graph, get_graph_node,
+    get_graph_schema, import_documents, inspect_documents, is_terminal_status, list_documents,
+    list_graph_children, reload_document,
 };
 use memorylake_core::api::library::{Item, ItemList, ListChildrenParams, get_item, list_children};
 use memorylake_core::{Client, Paths};
@@ -178,6 +179,32 @@ pub enum DocumentCommand {
             value_parser = crate::commands::parse_non_blank
         )]
         document_ids: Vec<String>,
+    },
+    /// Tell which Library files a project already has documents of.
+    ///
+    /// Read-only: nothing is imported or charged, and no permission on the
+    /// project is needed. Prints one entry per id with `imported` and, when
+    /// true, the `document_id` (whatever its status or file version). A
+    /// folder is always `false` — ask with the ids of the files in it — and
+    /// so is an id the server does not know. Folder aliases such as
+    /// `MY_SPACE` are refused.
+    Imported {
+        /// Workspace id that owns the project.
+        ///
+        /// Defaults to the workspace remembered by `workspace use`.
+        #[arg(long)]
+        workspace: Option<String>,
+        /// Project to look in.
+        #[arg(long)]
+        project: String,
+        /// Library item ids to look for (1–100).
+        #[arg(
+            required = true,
+            num_args = 1..=BY_DRIVE_ITEMS_MAX,
+            value_name = "ITEM_ID",
+            value_parser = crate::commands::parse_non_blank
+        )]
+        item_ids: Vec<String>,
     },
     /// Process a failed document again.
     ///
@@ -561,6 +588,24 @@ pub fn run(client: &Client, paths: &Paths, profile: &str, command: DocumentComma
                     missing.join(", ")
                 );
             }
+            Ok(())
+        }
+        DocumentCommand::Imported {
+            workspace,
+            project,
+            item_ids,
+        } => {
+            let workspace = require_workspace(paths, profile, workspace)?;
+            let data = find_documents_by_drive_items(
+                client,
+                &workspace,
+                &project,
+                &FindDocumentsByDriveItemsRequest {
+                    drive_item_ids: item_ids,
+                },
+            )
+            .with_context(|| format!("look up Library items in project `{project}`"))?;
+            println!("{}", serde_json::to_string_pretty(&data)?);
             Ok(())
         }
         DocumentCommand::Reload {
